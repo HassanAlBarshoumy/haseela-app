@@ -55,7 +55,7 @@ jobs:
           HEAD_REF: ${{ inputs.ref || 'main' }}
           BASE_REF: ${{ inputs.base_ref || 'main' }}
         run: |
-          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CI_PAT" | base64)"
+          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CI_PAT" | base64 -w0)"
           mkdir src && cd src
           git init -q .
           git remote add origin "https://github.com/HassanAlBarshoumy/haseela.git"
