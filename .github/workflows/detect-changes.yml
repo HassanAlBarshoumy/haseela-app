@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "مرجع الكود الخاص (فرع أو commit) — الافتراضي main"
+        description: "مرجع الكود الخاص (يُفضَّل commit SHA) — الافتراضي main"
         required: false
         default: "main"
       base_ref:
-        description: "المرجع الأساسي للمقارنة — الافتراضي main"
+        description: "المرجع الأساسي للمقارنة (يُفضَّل commit SHA) — الافتراضي main"
         required: false
         default: "main"
 
@@ -35,8 +35,24 @@ jobs:
           token: ${{ secrets.CI_PAT }}
           ref: ${{ inputs.ref || 'main' }}
           path: src
-          fetch-depth: 0
+          # عمق 50 يكفي للمقارنة؛ السحب المحدود لا يسرد أسماء الفروع في السجل
+          fetch-depth: 50
           persist-credentials: false
+
+      # سحب المرجع الأساسي بصمت تام (--quiet)؛ أي خطأ يُحفظ في ملف ويُشفَّر ولا يظهر في السجل
+      - name: Fetch base ref quietly
+        env:
+          BASE_REF: ${{ inputs.base_ref || 'main' }}
+        run: |
+          cd src
+          if git fetch --quiet --no-tags --depth 50 origin "${BASE_REF}:refs/remotes/origin/base" 2>../fetch-base.log; then
+            rm -f ../fetch-base.log
+            echo "base fetch OK"
+          else
+            cp ../fetch-base.log ../detect-changes.txt
+            echo "base fetch FAILED; encrypted log will be uploaded"
+            exit 1
+          fi
 
       - name: Set up Node.js 22
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -79,12 +95,10 @@ jobs:
           echo "index build OK"
 
       - name: Run detect-changes
-        env:
-          BASE_REF: ${{ inputs.base_ref || 'main' }}
         run: |
           set +e
           cd src
-          gitnexus detect-changes --scope compare --base-ref "origin/${BASE_REF}" --repo haseela --limit 100 > ../detect-changes.txt 2>&1
+          gitnexus detect-changes --scope compare --base-ref origin/base --repo haseela --limit 100 > ../detect-changes.txt 2>&1
           code=$?
           echo "detect-changes finished: exit ${code}, report $(wc -c < ../detect-changes.txt) bytes"
           exit 0
