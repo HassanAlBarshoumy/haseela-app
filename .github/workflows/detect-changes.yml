@@ -25,7 +25,7 @@ concurrency:
 jobs:
   detect-changes:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 360
     steps:
       # مفتاح عام فقط؛ المفتاح الخاص محفوظ لدى المساعد ولا يمر عبر أي محادثة.
       # يُستورد أولًا حتى يمكن تشفير أي سجل فشل في أي خطوة لاحقة.
