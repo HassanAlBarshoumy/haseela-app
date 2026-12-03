@@ -1,0 +1,109 @@
+name: فحص التعديلات (GitNexus)
+
+# يعمل يدويًا فقط من تبويب Actions. يسحب الكود الخاص بصلاحية قراءة،
+# يفحص التعديلات، ويرفع التقرير مشفَّرًا — دون ظهور أي أسماء أو مسارات
+# من الكود الخاص في السجلات العامة.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "مرجع الكود الخاص (فرع أو commit) — الافتراضي main"
+        required: false
+        default: "main"
+      base_ref:
+        description: "المرجع الأساسي للمقارنة — الافتراضي main"
+        required: false
+        default: "main"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gitnexus-detect-changes
+  cancel-in-progress: true
+
+jobs:
+  detect-changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      # الكود الخاص يُسحب بتوكن قراءة فقط، ولا تُحفظ بيانات الاعتماد بعد الخطوة.
+      - name: Checkout private source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: ${{ inputs.ref || 'main' }}
+          path: src
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install GitNexus
+        run: npm install -g gitnexus@1.6.13-rc.260
+
+      # مفتاح عام فقط؛ المفتاح الخاص محفوظ لدى المساعد ولا يمر عبر أي محادثة.
+      - name: Import report encryption key
+        run: |
+          gpg --batch --import <<'PUBKEY'
+          -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+          mDMEaxG6dRYJKwYBBAHaRw8BAQdAefJMLAIdHsK7Va0zk+/RrzmePgsUf+JEQKpR
+          CPP6S6u0LmdpdG5leHVzLXJlcG9ydC1jaSA8Z2l0bmV4dXMtcmVwb3J0QGxvY2Fs
+          aG9zdD6IkAQTFggAOBYhBImISaCHUgwMmP1a1tXOSx/0R5A/BQJrEbp1AhsjBQsJ
+          CAcCBhUKCQgLAgQWAgMBAh4BAheAAAoJENXOSx/0R5A/OgkA/2neKwMNYnRwpvfU
+          MaJP6NdsOgQSUq776avG1ig6NdOYAQD66WqMDeZEYJe7l3hrA2YZPAw3rynGobhO
+          sPEQ4kSqD7g4BGsRunUSCisGAQQBl1UBBQEBB0BG/kP4SZEW6kTay9sGFvbcFpUc
+          Y5X1MTviCQQpgiEjewMBCAeIeAQYFggAIBYhBImISaCHUgwMmP1a1tXOSx/0R5A/
+          BQJrEbp1AhsMAAoJENXOSx/0R5A/jSgBANuzLUkgmvrEwwDkHO6F4/6BbwmGx/tS
+          vXtYayIAw7zDAQDK7V+vNekYIJfzZCYoj2+0gzYLdhNL7lmptFEInhQ8Bg==
+          =RkYx
+          -----END PGP PUBLIC KEY BLOCK-----
+          PUBKEY
+
+      # كل مخرجات الأداة تُحوَّل إلى ملف؛ يظهر في السجل رمز الخروج فقط.
+      - name: Build GitNexus index
+        run: |
+          set +e
+          gitnexus analyze --index-only --name haseela src > analyze.log 2>&1
+          code=$?
+          if [ $code -ne 0 ]; then
+            cp analyze.log detect-changes.txt
+            echo "index build FAILED (exit $code); encrypted log will be uploaded"
+            exit 1
+          fi
+          echo "index build OK"
+
+      - name: Run detect-changes
+        env:
+          BASE_REF: ${{ inputs.base_ref || 'main' }}
+        run: |
+          set +e
+          cd src
+          gitnexus detect-changes --scope compare --base-ref "origin/${BASE_REF}" --repo haseela --limit 100 > ../detect-changes.txt 2>&1
+          code=$?
+          echo "detect-changes finished: exit ${code}, report $(wc -c < ../detect-changes.txt) bytes"
+          exit 0
+
+      # التشفير أولًا، ثم حذف النص الصريح والكود الخاص قبل رفع أي شيء.
+      - name: Encrypt report and remove private data
+        if: always()
+        run: |
+          [ -f detect-changes.txt ] || echo "no output captured" > detect-changes.txt
+          gpg --batch --yes --trust-model always --recipient 898849A087520C0C98FD5AD6D5CE4B1FF447903F --output detect-changes.txt.gpg --encrypt detect-changes.txt
+          shred -u detect-changes.txt 2>/dev/null || rm -f detect-changes.txt
+          rm -f analyze.log
+          rm -rf src
+          echo "report encrypted ($(wc -c < detect-changes.txt.gpg) bytes); plaintext and private source removed"
+
+      - name: Upload encrypted report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gitnexus-detect-changes-report
+          path: detect-changes.txt.gpg
+          retention-days: 1
