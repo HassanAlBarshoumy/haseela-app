@@ -27,42 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      # الكود الخاص يُسحب بتوكن قراءة فقط، ولا تُحفظ بيانات الاعتماد بعد الخطوة.
-      - name: Checkout private source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: HassanAlBarshoumy/haseela
-          token: ${{ secrets.CI_PAT }}
-          ref: ${{ inputs.ref || 'main' }}
-          path: src
-          # عمق 50 يكفي للمقارنة؛ السحب المحدود لا يسرد أسماء الفروع في السجل
-          fetch-depth: 50
-          persist-credentials: false
-
-      # سحب المرجع الأساسي بصمت تام (--quiet)؛ أي خطأ يُحفظ في ملف ويُشفَّر ولا يظهر في السجل
-      - name: Fetch base ref quietly
-        env:
-          BASE_REF: ${{ inputs.base_ref || 'main' }}
-        run: |
-          cd src
-          if git fetch --quiet --no-tags --depth 50 origin "${BASE_REF}:refs/remotes/origin/base" 2>../fetch-base.log; then
-            rm -f ../fetch-base.log
-            echo "base fetch OK"
-          else
-            cp ../fetch-base.log ../detect-changes.txt
-            echo "base fetch FAILED; encrypted log will be uploaded"
-            exit 1
-          fi
-
-      - name: Set up Node.js 22
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-
-      - name: Install GitNexus
-        run: npm install -g gitnexus@1.6.13-rc.260
-
       # مفتاح عام فقط؛ المفتاح الخاص محفوظ لدى المساعد ولا يمر عبر أي محادثة.
+      # يُستورد أولًا حتى يمكن تشفير أي سجل فشل في أي خطوة لاحقة.
       - name: Import report encryption key
         run: |
           gpg --batch --import <<'PUBKEY'
@@ -80,6 +46,40 @@ jobs:
           =RkYx
           -----END PGP PUBLIC KEY BLOCK-----
           PUBKEY
+
+      # سحب يدوي صامت تمامًا (--quiet) بالتوكن من متغير بيئة مقنَّع؛ لا يظهر
+      # في السجل أي اسم فرع أو وصف commit أو مسار — رموز خروج فقط.
+      - name: Fetch private source and base quietly
+        env:
+          CI_PAT: ${{ secrets.CI_PAT }}
+          HEAD_REF: ${{ inputs.ref || 'main' }}
+          BASE_REF: ${{ inputs.base_ref || 'main' }}
+        run: |
+          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CI_PAT" | base64)"
+          mkdir src && cd src
+          git init -q .
+          git remote add origin "https://github.com/HassanAlBarshoumy/haseela.git"
+          ok=1
+          git -c http.https://github.com/.extraheader="$AUTH" fetch -q --no-tags --depth 50 origin "${HEAD_REF}" 2>../fetch.log || ok=0
+          if [ $ok -eq 1 ]; then
+            git -c http.https://github.com/.extraheader="$AUTH" fetch -q --no-tags --depth 50 origin "${BASE_REF}:refs/remotes/origin/base" 2>>../fetch.log || ok=0
+          fi
+          if [ $ok -eq 0 ]; then
+            cp ../fetch.log ../detect-changes.txt
+            echo "fetch FAILED; encrypted log will be uploaded"
+            exit 1
+          fi
+          git -c advice.detachedHead=false checkout -q "${HEAD_REF}"
+          rm -f ../fetch.log
+          echo "checkout OK"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install GitNexus
+        run: npm install -g gitnexus@1.6.13-rc.260
 
       # كل مخرجات الأداة تُحوَّل إلى ملف؛ يظهر في السجل رمز الخروج فقط.
       - name: Build GitNexus index
