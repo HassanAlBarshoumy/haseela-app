@@ -4,7 +4,8 @@ name: اختبارات المشروع الخاص
 # يشغّل الاختبارات، ويرفع النتيجة مشفَّرة — دون ظهور أي أسماء ملفات أو
 # دوال أو مسارات أو رسائل فشل من الكود الخاص في السجلات العامة.
 # ملاحظة: على لينكس تفشل اختبارات خاصة بويندوز (واجهات نظام ويندوز)،
-# فتظهر النتيجة حمراء أحيانًا مع أن الكود سليم؛ التقرير المشفَّر يوضح السبب.
+# ولذلك يعمل pytest بخيار --continue-on-collection-errors حتى لا يتوقف عند أول
+# ملف تعذّر تجميعه، فتكمل بقية المجموعة. التقرير المشفَّر يوضح التفاصيل.
 on:
   workflow_dispatch:
     inputs:
@@ -115,9 +116,9 @@ jobs:
             echo "== ruff format --check =="
             python -m ruff format --check . 2>&1 | tail -20
             echo "== project guard tests =="
-            python -m pytest -q tests/test_project_guards.py tests/test_syntax_health.py tests/test_no_silent_exceptions.py 2>&1
+            python -m pytest -q --continue-on-collection-errors tests/test_project_guards.py tests/test_syntax_health.py tests/test_no_silent_exceptions.py 2>&1
             echo "== full suite =="
-            python -m pytest -q 2>&1
+            python -m pytest -q --continue-on-collection-errors 2>&1
           } > "$RUNNER_TEMP/tests-report.txt" 2>&1
           code=$?
           echo "tests finished: exit ${code}, report $(wc -c < "$RUNNER_TEMP/tests-report.txt") bytes"
