@@ -104,6 +104,50 @@ jobs:
           rm -f "$RUNNER_TEMP/pip.log"
           echo "dependencies OK"
 
+      # جهاز جيت هاب على لينكس بلا خادم صوت، فوحدة sounddevice ترمي خطأ عند
+      # الاستيراد ويمنع ذلك تجميع 32 ملف اختبار. هذه نسخة بديلة صامتة تُتيح
+      # الاستيراد فقط، واختبارات الصوت الحقيقية تُغطّى في CI على ويندوز.
+      - name: Provide silent sounddevice stub
+        run: |
+          mkdir -p "$RUNNER_TEMP/audio-stub"
+          cat > "$RUNNER_TEMP/audio-stub/sounddevice.py" <<'PY'
+          """بديل صامت لوحدة sounddevice على أجهزة بلا خادم صوت."""
+
+
+          class _Anything:
+              def __getattr__(self, name):
+                  return lambda *a, **k: None
+
+              def __call__(self, *a, **k):
+                  return None
+
+
+          class PortAudioError(Exception):
+              pass
+
+
+          def query_devices(*a, **k):
+              return []
+
+
+          def InputStream(*a, **k):
+              raise RuntimeError("audio stub")
+
+
+          def RawInputStream(*a, **k):
+              raise RuntimeError("audio stub")
+
+
+          def sleep(*a, **k):
+              return None
+
+
+          def __getattr__(name):
+              return _Anything()
+          PY
+          echo "PYTHONPATH=$RUNNER_TEMP/audio-stub" >> "$GITHUB_ENV"
+          echo "audio stub OK"
+
       # كل مخرجات الاختبارات تُحوَّل إلى ملف؛ يظهر في السجل رمز الخروج وحجم
       # التقرير فقط. الرسائل التفصيلية تُقرأ بعد فك التشفير.
       - name: Run tests
