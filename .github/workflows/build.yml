@@ -119,8 +119,6 @@ jobs:
             --include-data-file=NOTICE.dictionary.txt=NOTICE.dictionary.txt `
             --include-package-data=vosk `
             --include-package-data=sherpa_onnx `
-            --include-package=onnxruntime `
-            --include-package-data=onnxruntime `
             --include-package-data=numpy `
             --include-module=sounddevice `
             --include-module=anki_attachments `
