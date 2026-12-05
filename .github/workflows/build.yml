@@ -383,9 +383,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $files = "src/installer/haseela-setup.exe", "haseela-windows-portable.zip"
+          $sums = foreach ($f in $files) { "{0}  {1}" -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path $f -Leaf) }
+          Set-Content -Path SHA256SUMS -Value $sums -Encoding ascii
           gh release create "$env:GITHUB_REF_NAME" `
             "src/installer/haseela-setup.exe" `
             "haseela-windows-portable.zip" `
+            "SHA256SUMS" `
             --title "Haseela $env:GITHUB_REF_NAME" `
             --notes-file notes.md `
             --latest
