@@ -135,6 +135,7 @@ jobs:
             --windows-disable-console `
             --assume-yes-for-downloads `
             --enable-plugin=pyside6 `
+            --include-qt-plugins=multimedia `
             --include-data-dir=locales=locales `
             --include-data-dir=lib=lib `
             --include-data-dir=bin=bin `
@@ -253,6 +254,25 @@ jobs:
             }
           }
 
+          # ملحق multimedia ومكتبات ffmpeg: بدونهما يحمّل QMediaPlayer الملف
+          # ولا يفكّ ترميزه، فيفشل فحص الصوت داخل الحزمة المبنية.
+          $pyside = "src/venv/Lib/site-packages/PySide6"
+          if (Test-Path $pyside) {
+            $mmPlugins = Join-Path $pyside "Qt6/plugins/multimedia"
+            if (Test-Path $mmPlugins) {
+              $mmTarget = "src/dist/main.dist/PySide6/qt-plugins/multimedia"
+              New-Item -ItemType Directory -Force $mmTarget | Out-Null
+              Copy-Item (Join-Path $mmPlugins "*") $mmTarget -Recurse -Force
+            } else {
+              Write-Warning "Qt multimedia plugin folder not found under PySide6"
+            }
+            foreach ($pat in @("avcodec*.dll", "avformat*.dll", "avutil*.dll", "swresample*.dll", "swscale*.dll", "avdevice*.dll", "avfilter*.dll")) {
+              $found = @(Get-ChildItem -Path $pyside -Filter $pat -ErrorAction SilentlyContinue)
+              foreach ($f in $found) {
+                Copy-Item $f.FullName (Join-Path "src/dist/main.dist" $f.Name) -Force
+              }
+            }
+          }
       - name: Verify build output
         shell: pwsh
         run: |
@@ -329,6 +349,11 @@ jobs:
           $multimedia = @(Get-ChildItem -Path $bundle -Recurse -Filter "Qt6Multimedia*.dll" -ErrorAction SilentlyContinue)
           if ($multimedia.Count -eq 0) {
             Write-Error "Qt Multimedia DLLs missing from bundle; card audio would not play"
+            exit 1
+          }
+          $mmPlugin = @(Get-ChildItem -Path $bundle -Recurse -Filter "*ffmpegmediaplugin*.dll" -ErrorAction SilentlyContinue)
+          if ($mmPlugin.Count -eq 0) {
+            Write-Error "Qt multimedia backend plugin missing from bundle; media playback would fail"
             exit 1
           }
           $exe = Join-Path $bundle "haseela.exe"
