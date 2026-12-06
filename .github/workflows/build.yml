@@ -84,6 +84,24 @@ jobs:
           python -m pip install -r src/requirements.txt
           python -m pip install --upgrade nuitka
 
+      # مفتاح وسيط تقارير الأخطاء يُكتب في ملف غير متعقَّب قبل البناء ويُحذف بعده،
+      # فلا يظهر في git ولا في أي سجل. غياب السر لا يفشل البناء، بل يعطّل التقارير.
+      - name: Write relay key module
+        shell: pwsh
+        env:
+          RELAY_KEY: ${{ secrets.HASEELA_RELAY_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:RELAY_KEY)) {
+            Write-Warning "HASEELA_RELAY_KEY is not set; error reports will be disabled in this build."
+            $key = ""
+          } else {
+            $key = $env:RELAY_KEY.Trim()
+          }
+          $literal = ConvertTo-Json -InputObject $key -Compress
+          $content = "# Generated at build time. Never commit this file.`nRELAY_KEY = $literal`n"
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "src/_relay_key.py"), $content, [System.Text.UTF8Encoding]::new($false))
+          Write-Host "relay key module written (length: $($key.Length))"
+
       - name: Get Nuitka version
         id: nuitka-version
         shell: pwsh
@@ -126,7 +144,15 @@ jobs:
             --include-module=anki_writer `
             --include-module=media_store `
             --include-module=smoke_checks `
+            --include-module=_relay_key `
             --include-module=import_profile_store `
+            --include-module=ui.windows.deck_ops `
+            --include-module=ui.windows.review_scope `
+            --include-module=ui.windows.deck_move `
+            --include-module=ui.windows.lessons `
+            --include-module=ui.windows.lesson_editor `
+            --include-module=lesson_player `
+            --include-module=lesson_markup `
             --include-module=ui.windows.import_worker `
             --include-module=ui_kit.anki_mapping_widget `
             --include-module=ui_kit.app_preferences `
@@ -135,6 +161,7 @@ jobs:
             --include-module=ui_kit.extra_fields_widget `
             --include-module=ui_kit.rich_card_view `
             --include-module=ui_kit.card_fields_access `
+            --include-module=ui_kit.deck_tree `
             --include-package-data=_sounddevice_data `
             --include-package=certifi `
             --include-package-data=certifi `
@@ -151,14 +178,14 @@ jobs:
             --include-package=aiosignal `
             --include-package=comtypes `
             --include-package-data=comtypes `
+            --include-package=keyring `
+            --include-package=win32ctypes `
+            --include-package=jaraco.classes `
+            --include-package=jaraco.functools `
+            --include-package=jaraco.context `
+            --include-package=more_itertools `
             --include-package=winrt `
             --include-package-data=winrt `
-            --include-package=deep_translator `
-            --include-package-data=deep_translator `
-            --include-package=bs4 `
-            --include-package-data=bs4 `
-            --include-package=soupsieve `
-            --include-package-data=soupsieve `
             --include-package=win32com `
             --include-package-data=win32com `
             --include-package=win32comext `
@@ -170,6 +197,30 @@ jobs:
             main.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # التأكد أن المفتاح دخل الحزمة فعلاً بلا طباعته: وجود وحدة _relay_key في
+      # التوزيع أو وجود نص المفتاح داخل الملف التنفيذي يكفي.
+      - name: Verify relay key in built bundle
+        shell: pwsh
+        env:
+          RELAY_KEY: ${{ secrets.HASEELA_RELAY_KEY }}
+        run: |
+          $module = @(Get-ChildItem "src/dist/main.dist" -Filter "_relay_key.*" -Recurse -ErrorAction SilentlyContinue)
+          $inExe = $false
+          if (-not [string]::IsNullOrWhiteSpace($env:RELAY_KEY)) {
+            $inExe = (Select-String -Path "src/dist/main.dist/haseela.exe" -Pattern $env:RELAY_KEY.Trim() -SimpleMatch -Quiet)
+          }
+          if ($module.Count -eq 0 -and -not $inExe) {
+            Write-Error "Relay key module missing from bundle"
+            exit 1
+          }
+          Write-Host ("relay-key-ok: module={0} in-exe={1}" -f ($module.Count -gt 0), $inExe)
+
+      - name: Remove relay key module
+        if: always()
+        shell: pwsh
+        run: |
+          Remove-Item -LiteralPath "src/_relay_key.py" -Force -ErrorAction SilentlyContinue
+
       # Nuitka intentionally skips DLLs and executables inside its data dirs
       # (it treats them as code), so the screen-reader helper DLLs that
       # UniversalSpeechEngine loads at runtime are copied in explicitly.
@@ -179,6 +230,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force src/dist/main.dist/lib/UniversalSpeech | Out-Null
           Copy-Item src/lib/UniversalSpeech/* src/dist/main.dist/lib/UniversalSpeech/ -Force
+          New-Item -ItemType Directory -Force src/dist/main.dist/resources/barq | Out-Null
+          Copy-Item src/resources/barq/*.dll src/dist/main.dist/resources/barq/ -Force
           New-Item -ItemType Directory -Force src/dist/main.dist/bin | Out-Null
           if (Test-Path src/bin/HaseelaActivate.exe) {
             Copy-Item src/bin/HaseelaActivate.exe src/dist/main.dist/bin/HaseelaActivate.exe -Force
@@ -208,7 +261,12 @@ jobs:
             "src/dist/main.dist/locales/en/LC_MESSAGES/haseela.mo",
             "src/dist/main.dist/bin/HaseelaActivate.exe",
             "src/dist/main.dist/lib/UniversalSpeech/UniversalSpeech.dll",
-            "src/dist/main.dist/lib/UniversalSpeech/nvdaControllerClient.dll"
+            "src/dist/main.dist/lib/UniversalSpeech/nvdaControllerClient.dll",
+            "src/dist/main.dist/resources/barq/barq.dll",
+            "src/dist/main.dist/resources/barq/barq.tash",
+            "src/dist/main.dist/resources/millionaire/questions.json.gz",
+            "src/dist/main.dist/resources/help_ar.html",
+            "src/dist/main.dist/resources/dictionary/arabic_words.txt.gz",
           )
           $pywinDlls = @(Get-ChildItem "src/dist/main.dist/pythoncom*.dll","src/dist/main.dist/pywintypes*.dll" -ErrorAction SilentlyContinue)
           if ($pywinDlls.Count -lt 2) {
@@ -384,10 +442,17 @@ jobs:
           $files = "src/installer/haseela-setup.exe", "haseela-windows-portable.zip"
           $sums = foreach ($f in $files) { "{0}  {1}" -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path $f -Leaf) }
           Set-Content -Path SHA256SUMS -Value $sums -Encoding ascii
-          gh release create "$env:GITHUB_REF_NAME" `
+          $tag = $env:GITHUB_REF_NAME
+          # قابل لإعادة التشغيل: إن كان الإصدار موجوداً (أُنشئ من الواجهة مثلاً)
+          # تُرفع الملفات إليه بدل أن تفشل الخطوة.
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "Haseela $tag" --notes-file notes.md --latest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          gh release upload $tag `
             "src/installer/haseela-setup.exe" `
             "haseela-windows-portable.zip" `
             "SHA256SUMS" `
-            --title "Haseela $env:GITHUB_REF_NAME" `
-            --notes-file notes.md `
-            --latest
+            --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
