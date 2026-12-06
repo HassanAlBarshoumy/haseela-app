@@ -266,7 +266,7 @@ jobs:
             "src/dist/main.dist/resources/barq/barq.tash",
             "src/dist/main.dist/resources/millionaire/questions.json.gz",
             "src/dist/main.dist/resources/help_ar.html",
-            "src/dist/main.dist/resources/dictionary/arabic_words.txt.gz",
+            "src/dist/main.dist/resources/dictionary/arabic_words.txt.gz"
           )
           $pywinDlls = @(Get-ChildItem "src/dist/main.dist/pythoncom*.dll","src/dist/main.dist/pywintypes*.dll" -ErrorAction SilentlyContinue)
           if ($pywinDlls.Count -lt 2) {
