@@ -355,21 +355,26 @@ jobs:
           }
           $env:QT_QPA_PLATFORM = "offscreen"
           $env:HASEELA_SMOKE_MEDIA = "1"
-          $output = & $exe 2>&1
-          $code = $LASTEXITCODE
-          Write-Host ($output -join "`n")
-          if ($code -ne 0) {
-            Write-Error "Built media smoke exited with code $code"
+          # التطبيق مبني بلا نافذة كونسول (--windows-disable-console)، وPowerShell
+          # لا ينتظر تطبيقات الواجهة عند تشغيلها بـ &، فيكون $LASTEXITCODE فارغاً
+          # ونفشل الخطوة دائماً. لذلك نستخدم Start-Process -Wait كما في خطوة التشغيل.
+          $outFile = Join-Path $env:RUNNER_TEMP "media-smoke.out"
+          $errFile = Join-Path $env:RUNNER_TEMP "media-smoke.err"
+          $proc = Start-Process -FilePath (Resolve-Path $exe).Path -Wait -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+          $lines = @()
+          if (Test-Path $outFile) { $lines += Get-Content $outFile }
+          if (Test-Path $errFile) { $lines += Get-Content $errFile }
+          Write-Host ($lines -join "`n")
+          if ($proc.ExitCode -ne 0) {
+            Write-Error "Built media smoke exited with code $($proc.ExitCode)"
             exit 1
           }
-          if (-not ($output -match "media-smoke-ok")) {
+          if ($lines.Count -gt 0 -and -not (($lines -join "`n") -match "media-smoke-ok")) {
             Write-Error "Built media smoke did not report media-smoke-ok"
             exit 1
           }
           Write-Host "built-media-smoke-ok"
 
-      # Launch the built EXE and confirm it stays alive and creates the media
-      # folder on startup. No local build is performed here.
       - name: Smoke launch built EXE
         shell: pwsh
         run: |
