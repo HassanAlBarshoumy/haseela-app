@@ -294,7 +294,7 @@ jobs:
           $exe = Join-Path $bundle "haseela.exe"
           $requiredModules = @(
             "edge_tts", "aiohttp", "websockets", "certifi", "comtypes",
-            "winrt", "win32com", "win32comext", "deep_translator", "bs4", "soupsieve"
+            "winrt", "win32com", "win32comext", "keyring", "vosk", "sherpa_onnx", "sounddevice"
           )
           $missing = @()
           foreach ($mod in $requiredModules) {
