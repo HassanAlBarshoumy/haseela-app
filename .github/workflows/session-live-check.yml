@@ -274,8 +274,16 @@ jobs:
           }
           $out = Join-Path $env:RUNNER_TEMP "selftest.out"
           $err = Join-Path $env:RUNNER_TEMP "selftest.err"
-          $selftest = Start-Process -FilePath $exe -ArgumentList @("--session-selftest") -Wait -PassThru `
+          $selftest = Start-Process -FilePath $exe -ArgumentList @("--session-selftest") -PassThru `
             -RedirectStandardOutput $out -RedirectStandardError $err
+          # A build that does not know the flag would open its window and never
+          # exit; the timeout turns that into a clear failure, not a hung job.
+          if (-not $selftest.WaitForExit(120000)) {
+            Stop-Process -Id $selftest.Id -Force -ErrorAction SilentlyContinue
+            Write-Host "::error::the packaged self-test did not finish within 120s"
+            exit 1
+          }
+          $selftest.Refresh()
 
           # The contract is the exit code: the packaged app is a windowed build,
           # so its stdout may not be attached at all. The JSON line is printed
