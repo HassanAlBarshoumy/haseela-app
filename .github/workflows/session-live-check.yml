@@ -1,17 +1,24 @@
 name: Session live check
 
-# Runs the remote-session feature against the deployed Worker from a real
-# Windows host, with no audio hardware: two headless peers on one runner and a
-# generated tone instead of a microphone.
+# Two independent checks for the remote-session feature, both on a real Windows
+# host with no audio hardware.
 #
-# It proves: the bundled Opus library loads on Windows through the session
-# layer's explicit loader, signalling reaches the deployed Worker, and media
-# arrives in both directions over the direct path and over the forced relay.
-# It does not prove: microphone or speaker capture, NAT traversal between two
-# different networks, or the packaged executable itself.
+# Job "live": two headless peers on one runner and a generated tone instead of a
+# microphone, against the deployed Worker. It proves the bundled Opus library
+# loads on Windows through the session layer's explicit loader, that signalling
+# reaches the deployed Worker, and that media arrives both ways over the direct
+# path and over the forced relay.
 #
-# Output is limited to a compact verdict on purpose: counts and the chosen
-# path only. No file paths and no test names are printed anywhere.
+# Job "installed": silent-installs the built installer into a temp folder, checks
+# that the installed copy carries the Opus library, runs the packaged
+# executable's --session-selftest, then uninstalls and removes everything. This
+# is the only check that looks at what users actually download.
+#
+# Neither job covers: microphone or speaker capture, NAT traversal between two
+# different networks, or the on-screen UI.
+#
+# Output is limited on purpose: counts, exit codes and the chosen path. No file
+# paths and no test names are printed anywhere.
 
 on:
   workflow_dispatch:
@@ -24,6 +31,10 @@ on:
         description: "Source ref to test (branch, tag or SHA). Empty uses main."
         required: false
         type: string
+      installer_run_id:
+        description: "Build run whose installer to test. Empty uses the latest successful build."
+        required: false
+        type: string
   workflow_call:
     inputs:
       server:
@@ -34,9 +45,14 @@ on:
         description: "Source ref to test (branch, tag or SHA). Empty uses main."
         required: false
         type: string
+      installer_run_id:
+        description: "Build run whose installer to test. Pass the calling run's id."
+        required: false
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   live:
@@ -88,8 +104,9 @@ jobs:
             exit 1
           }
           Copy-Item "src/lib/opus/libopus-0.dll" (Join-Path $stage "lib\opus") -Force
-          $hash = (Get-FileHash (Join-Path $stage "lib\opus\libopus-0.dll") -Algorithm SHA256).Hash.ToLower()
-          Write-Host "bundled Opus library staged: sha256 starts $($hash.Substring(0, 8)), $((Get-Item (Join-Path $stage 'lib\opus\libopus-0.dll')).Length) bytes"
+          $staged = Join-Path $stage "lib\opus\libopus-0.dll"
+          $hash = (Get-FileHash $staged -Algorithm SHA256).Hash.ToLower()
+          Write-Host "bundled Opus library staged: sha256 starts $($hash.Substring(0, 8)), $((Get-Item $staged).Length) bytes"
           "STAGE=$stage" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Run two live sessions (open path, then forced relay)
@@ -173,9 +190,123 @@ jobs:
       # Diagnostics stay on the runner on purpose: the peer logs carry session
       # announcements, and nothing from the private source belongs in a public
       # artifact. Re-run the job for a fresh trace instead of uploading one.
-      - name: Note what this run does not cover
+      - name: Note what this job does not cover
         if: always()
         shell: pwsh
         run: |
-          Write-Host "Not covered here: microphone and speaker capture, two different networks, the packaged executable."
-          Write-Host "Those need a real Windows machine: run the built app with --session-selftest, then one session with a real microphone against a peer on another network."
+          Write-Host "Not covered here: microphone and speaker capture, two different networks, the on-screen UI."
+          Write-Host "Those need a real machine: one session with a real microphone against a peer on another network, plus a keyboard-only pass with a screen reader."
+
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout release repository
+        uses: actions/checkout@v4
+
+      - name: Resolve which build to test
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_INPUT: ${{ inputs.installer_run_id }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $runId = $env:RUN_INPUT
+          if ([string]::IsNullOrWhiteSpace($runId)) {
+            $runId = gh run list --repo $env:GITHUB_REPOSITORY --workflow build.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId'
+            if ($LASTEXITCODE -ne 0) { Write-Host "::error::could not list build runs"; exit 1 }
+          }
+          if ([string]::IsNullOrWhiteSpace($runId)) {
+            Write-Host "::error::no successful build run found to test"
+            exit 1
+          }
+          Write-Host "testing the installer from build run $runId"
+          "RUN_ID=$runId" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Download the installer artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dest = Join-Path $env:RUNNER_TEMP "installer"
+          gh run download $env:RUN_ID --repo $env:GITHUB_REPOSITORY --name haseela-installer --dir $dest
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::the installer artifact could not be downloaded"; exit 1 }
+          $setup = Get-ChildItem $dest -Recurse -Filter *.exe | Select-Object -First 1
+          if (-not $setup) { Write-Host "::error::the installer artifact holds no setup executable"; exit 1 }
+          "SETUP=$($setup.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      # Inno Setup with PrivilegesRequired=admin: the runner is already elevated,
+      # /DIR overrides the default {autopf}\Haseela, and the post-install launch
+      # is skipped because the run entry carries skipifsilent.
+      - name: Install silently into a temp folder
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $target = Join-Path $env:RUNNER_TEMP "haseela-installed"
+          $log = Join-Path $env:RUNNER_TEMP "install.log"
+          $installArgs = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
+                           "/MERGETASKS=!desktopicon", "/DIR=`"$target`"", "/LOG=`"$log`"")
+          $install = Start-Process -FilePath $env:SETUP -ArgumentList $installArgs -Wait -PassThru
+          if ($install.ExitCode -ne 0) {
+            Write-Host "::error::silent install failed with exit code $($install.ExitCode)"
+            exit 1
+          }
+          "INSTALL_DIR=$target" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "silent install finished"
+
+      - name: Check the installed library and run the packaged self-test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $lib = Join-Path $env:INSTALL_DIR "lib\opus\libopus-0.dll"
+          if (-not (Test-Path $lib)) {
+            Write-Host "::error::the installed copy has no bundled Opus library"
+            exit 1
+          }
+          $hash = (Get-FileHash $lib -Algorithm SHA256).Hash.ToLower()
+          Write-Host "installed Opus library: sha256 starts $($hash.Substring(0, 8)), $((Get-Item $lib).Length) bytes"
+
+          $exe = Join-Path $env:INSTALL_DIR "haseela.exe"
+          if (-not (Test-Path $exe)) {
+            Write-Host "::error::the installed copy has no application executable"
+            exit 1
+          }
+          $out = Join-Path $env:RUNNER_TEMP "selftest.out"
+          $err = Join-Path $env:RUNNER_TEMP "selftest.err"
+          $selftest = Start-Process -FilePath $exe -ArgumentList @("--session-selftest") -Wait -PassThru `
+            -RedirectStandardOutput $out -RedirectStandardError $err
+
+          # The contract is the exit code: the packaged app is a windowed build,
+          # so its stdout may not be attached at all. The JSON line is printed
+          # when it is captured, and its absence is not a failure by itself.
+          $text = ""
+          foreach ($file in @($out, $err)) {
+            if (Test-Path $file) { $text += (Get-Content $file -Raw) }
+          }
+          $line = ($text -split "`r?`n" | Where-Object { $_ -match '"ok"' } | Select-Object -Last 1)
+          if ($line) {
+            Write-Host "selftest: $($line.Trim())"
+          } else {
+            Write-Host "selftest: no output captured (windowed build)"
+          }
+          if ($selftest.ExitCode -ne 0) {
+            Write-Host "::error::the packaged self-test failed with exit code $($selftest.ExitCode)"
+            exit 1
+          }
+          Write-Host "installer_selftest ok=True"
+
+      - name: Uninstall and remove the temp folder
+        if: always()
+        shell: pwsh
+        run: |
+          Get-Process -Name haseela -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          if ($env:INSTALL_DIR -and (Test-Path $env:INSTALL_DIR)) {
+            $uninstaller = Join-Path $env:INSTALL_DIR "unins000.exe"
+            if (Test-Path $uninstaller) {
+              Start-Process -FilePath $uninstaller -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -Wait | Out-Null
+            }
+            Remove-Item $env:INSTALL_DIR -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          Remove-Item (Join-Path $env:RUNNER_TEMP "installer") -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host "temporary install removed"
