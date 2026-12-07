@@ -65,6 +65,7 @@ jobs:
           Write-Host "test run finished"
 
       - name: Summarise (counts only)
+        if: always()
         shell: python
         run: |
           import os
