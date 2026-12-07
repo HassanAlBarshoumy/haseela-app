@@ -1,0 +1,181 @@
+name: Session live check
+
+# Runs the remote-session feature against the deployed Worker from a real
+# Windows host, with no audio hardware: two headless peers on one runner and a
+# generated tone instead of a microphone.
+#
+# It proves: the bundled Opus library loads on Windows through the session
+# layer's explicit loader, signalling reaches the deployed Worker, and media
+# arrives in both directions over the direct path and over the forced relay.
+# It does not prove: microphone or speaker capture, NAT traversal between two
+# different networks, or the packaged executable itself.
+#
+# Output is limited to a compact verdict on purpose: counts and the chosen
+# path only. No file paths and no test names are printed anywhere.
+
+on:
+  workflow_dispatch:
+    inputs:
+      server:
+        description: "Session server URL. Empty uses the deployed Worker."
+        required: false
+        type: string
+      source_ref:
+        description: "Source ref to test (branch, tag or SHA). Empty uses main."
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      server:
+        description: "Session server URL. Empty uses the deployed Worker."
+        required: false
+        type: string
+      source_ref:
+        description: "Source ref to test (branch, tag or SHA). Empty uses main."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout release repository
+        uses: actions/checkout@v4
+
+      - name: Checkout private source
+        uses: actions/checkout@v4
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: ${{ inputs.source_ref || 'main' }}
+          path: src
+          fetch-depth: 1
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: src/session/requirements-session.txt
+
+      - name: Install session dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r src/session/requirements-session.txt
+          python -m pip install "websockets==17.4"
+
+      # The stage mirrors the shipped layout: the session modules at the root,
+      # the headless runner beside them, and the real library in lib\opus. The
+      # loader resolves that folder on its own, so a broken search order fails
+      # here instead of on a user's machine.
+      - name: Stage the session layer with its bundled library
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stage = Join-Path $env:RUNNER_TEMP "session-live"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item "src/session/*.py" $stage -Force
+          New-Item -ItemType Directory -Force (Join-Path $stage "scripts") | Out-Null
+          Copy-Item "src/session/scripts/session_headless.py" (Join-Path $stage "scripts") -Force
+          New-Item -ItemType Directory -Force (Join-Path $stage "lib\opus") | Out-Null
+          if (-not (Test-Path "src/lib/opus/libopus-0.dll")) {
+            Write-Host "::error::the bundled Opus library is missing from the source checkout"
+            exit 1
+          }
+          Copy-Item "src/lib/opus/libopus-0.dll" (Join-Path $stage "lib\opus") -Force
+          $hash = (Get-FileHash (Join-Path $stage "lib\opus\libopus-0.dll") -Algorithm SHA256).Hash.ToLower()
+          Write-Host "bundled Opus library staged: sha256 starts $($hash.Substring(0, 8)), $((Get-Item (Join-Path $stage 'lib\opus\libopus-0.dll')).Length) bytes"
+          "STAGE=$stage" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Run two live sessions (open path, then forced relay)
+        shell: pwsh
+        env:
+          SERVER_INPUT: ${{ inputs.server }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $server = $env:SERVER_INPUT
+          if ([string]::IsNullOrWhiteSpace($server)) {
+            $server = "wss://haseela-session.hassanalialbarshoumy.workers.dev/session"
+          }
+          $script = Join-Path $env:STAGE "scripts\session_headless.py"
+          $base = ([long]$env:GITHUB_RUN_ID + [long]$env:GITHUB_RUN_ATTEMPT) % 1000000
+
+          function Invoke-Pair {
+            param([string]$Label, [string]$Code, [string[]]$Extra)
+            $teacherArgs = @($script, "--role", "teacher", "--code", $Code, "--server", $server,
+                             "--tone", "--auto-approve", "--seconds", "24",
+                             "--json-out", (Join-Path $env:RUNNER_TEMP "$Label-teacher.json")) + $Extra
+            $studentArgs = @($script, "--role", "student", "--code", $Code, "--server", $server,
+                             "--tone", "--seconds", "18",
+                             "--json-out", (Join-Path $env:RUNNER_TEMP "$Label-student.json")) + $Extra
+            $teacher = Start-Process -FilePath "python" -ArgumentList $teacherArgs -PassThru -WindowStyle Hidden `
+              -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP "$Label-teacher.out") `
+              -RedirectStandardError (Join-Path $env:RUNNER_TEMP "$Label-teacher.err")
+            Start-Sleep -Seconds 4
+            $student = Start-Process -FilePath "python" -ArgumentList $studentArgs -PassThru -WindowStyle Hidden `
+              -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP "$Label-student.out") `
+              -RedirectStandardError (Join-Path $env:RUNNER_TEMP "$Label-student.err")
+            $null = $student.WaitForExit(150000)
+            $null = $teacher.WaitForExit(150000)
+            if (-not $student.HasExited) { $student.Kill() }
+            if (-not $teacher.HasExited) { $teacher.Kill() }
+          }
+
+          Invoke-Pair -Label "open" -Code ("{0:D6}" -f $base) -Extra @()
+          Invoke-Pair -Label "relay" -Code ("{0:D6}" -f (($base + 1) % 1000000)) -Extra @("--break-direct")
+
+          $failures = 0
+          foreach ($scenario in @(
+            @{ Label = "open";  Expect = $null },
+            @{ Label = "relay"; Expect = "relay" }
+          )) {
+            foreach ($role in @("teacher", "student")) {
+              $file = Join-Path $env:RUNNER_TEMP "$($scenario.Label)-$role.json"
+              if (-not (Test-Path $file)) {
+                Write-Host "scenario=$($scenario.Label) role=$role ok=False reason=no-summary"
+                $failures++
+                continue
+              }
+              $summary = Get-Content $file -Raw | ConvertFrom-Json
+              $states = @()
+              if ($summary.states) { $states = @($summary.states | ForEach-Object { $_[1] }) }
+              # The teacher ends in waiting_resume once the student leaves, so the
+              # path it used is read from its state history when status is empty.
+              $chosen = $null
+              if ($summary.status -and $summary.status.path) {
+                $chosen = $summary.status.path
+              } else {
+                $chosen = $states | Where-Object { $_ -in @("direct", "relay") } | Select-Object -Last 1
+              }
+              $received = [int]$summary.audio.frames_received
+              $tone = $summary.audio.frames_with_tone
+              $ok = ($received -ge 100) -and ($chosen -in @("direct", "relay"))
+              if ($scenario.Expect -and $chosen -ne $scenario.Expect) { $ok = $false }
+              if ($null -ne $tone) {
+                $ok = $ok -and ([int]$tone -ge [math]::Floor($received * 0.9))
+              }
+              if (-not $ok) { $failures++ }
+              Write-Host "scenario=$($scenario.Label) role=$role path=$chosen rx=$received tone=$tone ok=$ok"
+            }
+          }
+
+          if ($failures -gt 0) {
+            Write-Host "verdict=FAIL failures=$failures"
+            exit 1
+          }
+          Write-Host "verdict=PASS"
+
+      # Diagnostics stay on the runner on purpose: the peer logs carry session
+      # announcements, and nothing from the private source belongs in a public
+      # artifact. Re-run the job for a fresh trace instead of uploading one.
+      - name: Note what this run does not cover
+        if: always()
+        shell: pwsh
+        run: |
+          Write-Host "Not covered here: microphone and speaker capture, two different networks, the packaged executable."
+          Write-Host "Those need a real Windows machine: run the built app with --session-selftest, then one session with a real microphone against a peer on another network."
