@@ -1,5 +1,6 @@
 name: Private tests (session pack)
 
+# Re-run after the Opus import guard landed on the private main.
 # Covers the test pack under session/tests, which pytest.ini never collects
 # because testpaths is limited to tests/. It runs that folder in its own pytest
 # process, so the duplicate module basenames between the two folders cannot
