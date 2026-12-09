@@ -64,7 +64,7 @@ jobs:
           $LASTEXITCODE | Out-File -FilePath $codeFile -Encoding ascii
           Write-Host "test run finished"
 
-      - name: Summarise (counts only)
+      - name: Summarise (counts and names of failing tests)
         if: always()
         shell: python
         run: |
@@ -97,6 +97,11 @@ jobs:
                   passed=passed, **totals
               )
           )
+          # أسماء الاختبارات الفاشلة وحدها تُطبع في هذا السجل العام؛ لا تقارير
+          # ولا أي أثر يُرفع. صاحب المستودع وافق على طباعة الأسماء (80240364).
+          for case in (item for suite in suites for item in suite.iter("testcase")):
+              if case.find("failure") is not None or case.find("error") is not None:
+                  print(f"FAILED {case.get('classname', '')}::{case.get('name', '')}")
           if totals["tests"] == 0:
               print("RESULT: FAIL (no tests collected)")
               sys.exit(1)
