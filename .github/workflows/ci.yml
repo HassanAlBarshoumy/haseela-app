@@ -71,12 +71,13 @@ jobs:
             Where-Object { $_.Name -like 'test_*.py' -or $_.Name -like '*_test.py' } |
             ForEach-Object { $_.FullName })
           # اللي بيفتح QApplication/QGuiApplication بيتشغّل لوحده؛ الباقي في أجزاء
-          # صغيرة (40 ملف) عشان سطر الأوامر ما يطولش، وأي جزء يفشل يبان لوحده.
+          # صغيرة (10 ملفات) عشان سطر الأوامر ما يطولش، وأي جزء يفشل يبان لوحده.
           $gui = @($files | Where-Object { Select-String -Quiet -Path $_ -Pattern 'QApplication|QGuiApplication' })
           $rest = @($files | Where-Object { $gui -notcontains $_ })
           $script:failed = 0
           $script:part = 0
           $script:cases = 0
+          $script:noreport = @()
           function Invoke-Chunk([string[]] $targets) {
             $script:part++
             $xml = Join-Path $parts ("part{0}.xml" -f $script:part)
@@ -97,14 +98,13 @@ jobs:
               try { $cases = @(([xml](Get-Content -Raw $xml)).testsuite.testcase).Count } catch { $cases = -2 }
             }
             if ($cases -gt 0) { $script:cases += $cases }
-            # عدّادات بس، بلا أسماء ولا رسائل: بنطبع الجزء اللي وقف أو اللي ماكتبش اختبارات.
-            if ($code -ne '0' -or $cases -le 0) {
-              Write-Host ("part {0}: files={1} exit={2} cases={3}" -f $script:part, $targets.Count, $code, $cases)
-            }
+            if ($cases -lt 0) { $script:noreport += $script:part }
+            # عدّادات بس، بلا أسماء ولا رسائل: سطر لكل جزء.
+            Write-Host ("part {0}: files={1} exit={2} cases={3}" -f $script:part, $targets.Count, $code, $cases)
           }
           if ($rest.Count -gt 0) {
-            for ($i = 0; $i -lt $rest.Count; $i += 40) {
-              $end = [Math]::Min($i + 39, $rest.Count - 1)
+            for ($i = 0; $i -lt $rest.Count; $i += 10) {
+              $end = [Math]::Min($i + 9, $rest.Count - 1)
               Invoke-Chunk $rest[$i..$end]
             }
           }
@@ -116,10 +116,16 @@ jobs:
           merged = 0
           for path in sorted(glob.glob(os.path.join(temp, "junit-parts", "*.xml"))):
               try:
-                  out.append(ET.parse(path).getroot())
-                  merged += 1
+                  root = ET.parse(path).getroot()
               except Exception as exc:
                   print("part unreadable:", os.path.basename(path), type(exc).__name__)
+                  continue
+              if root.tag == "testsuite":
+                  out.append(root)
+              else:
+                  for suite in root.findall("testsuite"):
+                      out.append(suite)
+              merged += 1
           ET.ElementTree(out).write(os.path.join(temp, "report.xml"))
           print("parts merged:", merged)
           '@
@@ -127,6 +133,10 @@ jobs:
           $merge | Out-File -FilePath $mergeFile -Encoding utf8
           python $mergeFile
           if (-not (Test-Path $report)) { Write-Host 'report.xml was not written'; $script:failed = 1 }
+          if ($script:noreport.Count -gt 0) {
+            Write-Host ("parts with no report: {0}" -f ($script:noreport -join ','))
+            $script:failed = 1
+          }
           Write-Host ("chunks={0} cases={1} failed={2}" -f $script:part, $script:cases, $script:failed)
           $script:failed | Out-File -FilePath $codeFile -Encoding ascii
           Write-Host "test run finished"
