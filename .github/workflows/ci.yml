@@ -65,11 +65,18 @@ jobs:
           $codeFile = Join-Path $env:RUNNER_TEMP 'pytest-exit.txt'
           $parts = Join-Path $env:RUNNER_TEMP 'junit-parts'
           New-Item -ItemType Directory -Force -Path $parts | Out-Null
-          $files = @(Get-ChildItem -Recurse -File -Filter *.py -Path tests, session/tests | ForEach-Object { $_.FullName })
-          $gui = @($files | Where-Object { Select-String -Quiet -Path $_ -Pattern 'QApplication|QGuiApplication|PySide6' })
+          # ملفات الاختبار بس (test_*.py / *_test.py). conftest والملفات المساعدة
+          # بيتحمّلوا من pytest نفسه؛ لو اتبعتوا كأهداف بيطلعوا collection error.
+          $files = @(Get-ChildItem -Recurse -File -Filter *.py -Path tests, session/tests |
+            Where-Object { $_.Name -like 'test_*.py' -or $_.Name -like '*_test.py' } |
+            ForEach-Object { $_.FullName })
+          # اللي بيفتح QApplication/QGuiApplication بيتشغّل لوحده؛ الباقي في أجزاء
+          # صغيرة (40 ملف) عشان سطر الأوامر ما يطولش، وأي جزء يفشل يبان لوحده.
+          $gui = @($files | Where-Object { Select-String -Quiet -Path $_ -Pattern 'QApplication|QGuiApplication' })
           $rest = @($files | Where-Object { $gui -notcontains $_ })
           $script:failed = 0
           $script:part = 0
+          $script:cases = 0
           function Invoke-Chunk([string[]] $targets) {
             $script:part++
             $xml = Join-Path $parts ("part{0}.xml" -f $script:part)
@@ -77,17 +84,50 @@ jobs:
             $err = Join-Path $env:RUNNER_TEMP ("part{0}.err.log" -f $script:part)
             $pytestArgs = @('-m', 'pytest', '-q', '--tb=no', '--show-capture=no', '-p', 'no:cacheprovider', '-o', 'junit_family=xunit2', "--junitxml=$xml") + $targets
             $proc = Start-Process -FilePath python -ArgumentList $pytestArgs -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+            $code = 'timeout'
             if (-not $proc.WaitForExit(600000)) {
               $proc.Kill()
-              Write-Host ("TIMEOUT after 10 minutes: {0}" -f ($targets -join ', '))
               $script:failed = 1
-            } elseif ($proc.ExitCode -ne 0) {
-              $script:failed = 1
+            } else {
+              $code = [string]$proc.ExitCode
+              if ($proc.ExitCode -ne 0) { $script:failed = 1 }
+            }
+            $cases = -1
+            if (Test-Path $xml) {
+              try { $cases = @(([xml](Get-Content -Raw $xml)).testsuite.testcase).Count } catch { $cases = -2 }
+            }
+            if ($cases -gt 0) { $script:cases += $cases }
+            # عدّادات بس، بلا أسماء ولا رسائل: بنطبع الجزء اللي وقف أو اللي ماكتبش اختبارات.
+            if ($code -ne '0' -or $cases -le 0) {
+              Write-Host ("part {0}: files={1} exit={2} cases={3}" -f $script:part, $targets.Count, $code, $cases)
             }
           }
-          if ($rest.Count -gt 0) { Invoke-Chunk $rest }
+          if ($rest.Count -gt 0) {
+            for ($i = 0; $i -lt $rest.Count; $i += 40) {
+              $end = [Math]::Min($i + 39, $rest.Count - 1)
+              Invoke-Chunk $rest[$i..$end]
+            }
+          }
           foreach ($f in $gui) { Invoke-Chunk @($f) }
-          python -c "import glob,os,xml.etree.ElementTree as ET; out=ET.Element('testsuites'); [out.append(ET.parse(p).getroot()) for p in sorted(glob.glob(os.path.join(os.environ['RUNNER_TEMP'],'junit-parts','*.xml')))]; ET.ElementTree(out).write(os.path.join(os.environ['RUNNER_TEMP'],'report.xml'))"
+          $merge = @'
+          import glob, os, xml.etree.ElementTree as ET
+          temp = os.environ["RUNNER_TEMP"]
+          out = ET.Element("testsuites")
+          merged = 0
+          for path in sorted(glob.glob(os.path.join(temp, "junit-parts", "*.xml"))):
+              try:
+                  out.append(ET.parse(path).getroot())
+                  merged += 1
+              except Exception as exc:
+                  print("part unreadable:", os.path.basename(path), type(exc).__name__)
+          ET.ElementTree(out).write(os.path.join(temp, "report.xml"))
+          print("parts merged:", merged)
+          '@
+          $mergeFile = Join-Path $env:RUNNER_TEMP 'merge_junit.py'
+          $merge | Out-File -FilePath $mergeFile -Encoding utf8
+          python $mergeFile
+          if (-not (Test-Path $report)) { Write-Host 'report.xml was not written'; $script:failed = 1 }
+          Write-Host ("chunks={0} cases={1} failed={2}" -f $script:part, $script:cases, $script:failed)
           $script:failed | Out-File -FilePath $codeFile -Encoding ascii
           Write-Host "test run finished"
 
