@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: private-tests-${{ inputs.ref || 'main' }}
+  group: private-tests-sharded-${{ inputs.ref || 'main' }}
   cancel-in-progress: true
 
 env:
