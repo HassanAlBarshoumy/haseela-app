@@ -195,6 +195,16 @@ jobs:
           for case in (item for suite in suites for item in suite.iter("testcase")):
               if case.find("failure") is not None or case.find("error") is not None:
                   print(f"FAILED {case.get('classname', '')}::{case.get('name', '')}")
+              elif case.find("skipped") is not None:
+                  # سبب التخطي بيتطبع صريح: اسم الاختبار وليه اتخطى.
+                  reason = (case.find("skipped").get("message") or "").strip().splitlines()
+                  print(
+                      "SKIPPED {cls}::{name} - {reason}".format(
+                          cls=case.get("classname", ""),
+                          name=case.get("name", ""),
+                          reason=reason[0] if reason else "(no reason given)",
+                      )
+                  )
           if totals["tests"] == 0:
               print("RESULT: FAIL (no tests collected)")
               sys.exit(1)
