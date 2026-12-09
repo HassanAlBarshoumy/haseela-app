@@ -73,9 +73,10 @@ jobs:
           function Invoke-Chunk([string[]] $targets) {
             $script:part++
             $xml = Join-Path $parts ("part{0}.xml" -f $script:part)
-            $log = Join-Path $env:RUNNER_TEMP ("part{0}.log" -f $script:part)
+            $out = Join-Path $env:RUNNER_TEMP ("part{0}.out.log" -f $script:part)
+            $err = Join-Path $env:RUNNER_TEMP ("part{0}.err.log" -f $script:part)
             $pytestArgs = @('-m', 'pytest', '-q', '--tb=no', '--show-capture=no', '-p', 'no:cacheprovider', '-o', 'junit_family=xunit2', "--junitxml=$xml") + $targets
-            $proc = Start-Process -FilePath python -ArgumentList $pytestArgs -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError $log
+            $proc = Start-Process -FilePath python -ArgumentList $pytestArgs -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
             if (-not $proc.WaitForExit(600000)) {
               $proc.Kill()
               Write-Host ("TIMEOUT after 10 minutes: {0}" -f ($targets -join ', '))
