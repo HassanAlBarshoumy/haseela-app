@@ -58,103 +58,10 @@ jobs:
         shell: pwsh
         working-directory: src
         run: |
-          # عزل ملفات الواجهة: كل ملف بيفتح QApplication بيتشغّل في عملية مستقلة،
-          # فخيط عالق في ملف ما يعلّقش باقي السويت. كل جزء بيكتب junit لوحده،
-          # وبعدين بيتجمّعوا في report.xml اللي خطوة التلخيص بتقراه زي ما هو.
-          # التشخيص هنا بالبصمات بس (sha256 قصير) — السجل عام، فمفيش أسماء ملفات
-          # ولا تتبّع مكدس بيطلع منه. المطابقة بتتعمل محليًا عند صاحب المصدر.
           $report = Join-Path $env:RUNNER_TEMP 'report.xml'
           $codeFile = Join-Path $env:RUNNER_TEMP 'pytest-exit.txt'
-          $parts = Join-Path $env:RUNNER_TEMP 'junit-parts'
-          $subs = Join-Path $env:RUNNER_TEMP 'junit-subs'
-          New-Item -ItemType Directory -Force -Path $parts | Out-Null
-          New-Item -ItemType Directory -Force -Path $subs | Out-Null
-          # ملفات الاختبار بس (test_*.py / *_test.py). conftest والملفات المساعدة
-          # بيتحمّلوا من pytest نفسه؛ لو اتبعتوا كأهداف بيطلعوا collection error.
-          $files = @(Get-ChildItem -Recurse -File -Filter *.py -Path tests, session/tests |
-            Where-Object { $_.Name -like 'test_*.py' -or $_.Name -like '*_test.py' } |
-            ForEach-Object { $_.FullName })
-          # اللي بيفتح QApplication/QGuiApplication بيتشغّل لوحده؛ الباقي في أجزاء
-          # صغيرة (10 ملفات) عشان سطر الأوامر ما يطولش، وأي جزء يفشل يبان لوحده.
-          $gui = @($files | Where-Object { Select-String -Quiet -Path $_ -Pattern 'QApplication|QGuiApplication' })
-          $rest = @($files | Where-Object { $gui -notcontains $_ })
-          $script:failed = 0
-          $script:part = 0
-          $script:cases = 0
-          $script:noreport = @()
-          function Get-PathHash([string] $path) { (Get-FileHash -Algorithm SHA256 -Path $path).Hash.Substring(0, 8) }
-          function Invoke-Pytest([string[]] $targets, [string] $xml) {
-            $pytestArgs = @('-m', 'pytest', '-q', '--tb=no', '--show-capture=no', '-p', 'no:cacheprovider', '-o', 'junit_family=xunit2', "--junitxml=$xml") + $targets
-            $proc = Start-Process -FilePath python -ArgumentList $pytestArgs -NoNewWindow -PassThru -RedirectStandardOutput "$xml.out.log" -RedirectStandardError "$xml.err.log"
-            if (-not $proc.WaitForExit(600000)) {
-              $proc.Kill()
-              return 'timeout'
-            }
-            return [string]$proc.ExitCode
-          }
-          function Get-CaseCount([string] $xml) {
-            if (-not (Test-Path $xml)) { return -1 }
-            try { return @(([xml](Get-Content -Raw $xml)).testsuite.testcase).Count } catch { return -2 }
-          }
-          function Invoke-Chunk([string[]] $targets) {
-            $script:part++
-            $xml = Join-Path $parts ("part{0}.xml" -f $script:part)
-            $hashes = ($targets | ForEach-Object { Get-PathHash $_ }) -join ','
-            Write-Host ("part {0}: files={1} hashes={2}" -f $script:part, $targets.Count, $hashes)
-            $code = Invoke-Pytest $targets $xml
-            $cases = Get-CaseCount $xml
-            if ($cases -gt 0) { $script:cases += $cases }
-            if ($cases -lt 0) { $script:noreport += $script:part }
-            Write-Host ("part {0}: exit={1} cases={2}" -f $script:part, $code, $cases)
-            if ($code -ne '0') { $script:failed = 1 }
-            # الجزء مات من غير تقرير: نعيد كل هدف لوحده (بالبصمة) عشان نعرف مين المسؤول.
-            if ($cases -lt 0) {
-              $k = 0
-              foreach ($t in $targets) {
-                $k++
-                $subXml = Join-Path $subs ("part{0}_sub{1}.xml" -f $script:part, $k)
-                $subCode = Invoke-Pytest @($t) $subXml
-                Write-Host ("part {0} sub {1}: hash={2} exit={3} cases={4}" -f $script:part, $k, (Get-PathHash $t), $subCode, (Get-CaseCount $subXml))
-              }
-            }
-          }
-          if ($rest.Count -gt 0) {
-            for ($i = 0; $i -lt $rest.Count; $i += 10) {
-              $end = [Math]::Min($i + 9, $rest.Count - 1)
-              Invoke-Chunk $rest[$i..$end]
-            }
-          }
-          foreach ($f in $gui) { Invoke-Chunk @($f) }
-          $merge = @'
-          import glob, os, xml.etree.ElementTree as ET
-          temp = os.environ["RUNNER_TEMP"]
-          out = ET.Element("testsuites")
-          merged = 0
-          for path in sorted(glob.glob(os.path.join(temp, "junit-parts", "*.xml"))):
-              try:
-                  root = ET.parse(path).getroot()
-              except Exception as exc:
-                  print("part unreadable:", os.path.basename(path), type(exc).__name__)
-                  continue
-              if root.tag == "testsuite":
-                  out.append(root)
-              else:
-                  for suite in root.findall("testsuite"):
-                      out.append(suite)
-              merged += 1
-          ET.ElementTree(out).write(os.path.join(temp, "report.xml"))
-          print("parts merged:", merged)
-          '@
-          $mergeFile = Join-Path $env:RUNNER_TEMP 'merge_junit.py'
-          $merge | Out-File -FilePath $mergeFile -Encoding utf8
-          python $mergeFile
-          if (-not (Test-Path $report)) { Write-Host 'report.xml was not written'; $script:failed = 1 }
-          if ($script:noreport.Count -gt 0) {
-            Write-Host ("parts with no report: {0}" -f ($script:noreport -join ','))
-            $script:failed = 1
-          }
-          Write-Host ("chunks={0} cases={1} failed={2}" -f $script:part, $script:cases, $script:failed)
-          $script:failed | Out-File -FilePath $codeFile -Encoding ascii
+          python -m pytest -q --tb=no --show-capture=no -p no:cacheprovider -o junit_family=xunit2 --junitxml="$report" 2>&1 | Out-Null
+          $LASTEXITCODE | Out-File -FilePath $codeFile -Encoding ascii
           Write-Host "test run finished"
 
       - name: Summarise (counts and names of failing tests)
@@ -195,16 +102,6 @@ jobs:
           for case in (item for suite in suites for item in suite.iter("testcase")):
               if case.find("failure") is not None or case.find("error") is not None:
                   print(f"FAILED {case.get('classname', '')}::{case.get('name', '')}")
-              elif case.find("skipped") is not None:
-                  # سبب التخطي بيتطبع صريح: اسم الاختبار وليه اتخطى.
-                  reason = (case.find("skipped").get("message") or "").strip().splitlines()
-                  print(
-                      "SKIPPED {cls}::{name} - {reason}".format(
-                          cls=case.get("classname", ""),
-                          name=case.get("name", ""),
-                          reason=reason[0] if reason else "(no reason given)",
-                      )
-                  )
           if totals["tests"] == 0:
               print("RESULT: FAIL (no tests collected)")
               sys.exit(1)
