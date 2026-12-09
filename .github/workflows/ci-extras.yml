@@ -1,0 +1,76 @@
+name: Private tests (session pack)
+
+# Covers the test pack under session/tests, which pytest.ini never collects
+# because testpaths is limited to tests/. It runs that folder in its own pytest
+# process, so the duplicate module basenames between the two folders cannot
+# collide, and prints counts plus the names of failing tests.
+# The repository owner agreed that failing test names may appear in this
+# public log; source lines, tracebacks and file contents never leave the runner.
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Private-source ref (branch, tag or commit SHA). Defaults to main.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-extras-${{ inputs.ref || 'main' }}
+  cancel-in-progress: true
+
+jobs:
+  session_pack:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out harness repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Check out private source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: ${{ inputs.ref || 'main' }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.15"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip --quiet
+          python -m pip install --quiet -r src/requirements-dev.txt
+          python -m pip install --quiet requests edge-tts
+
+      - name: Count the main suite for comparison
+        shell: pwsh
+        working-directory: src
+        run: |
+          $all = python -m pytest --collect-only -q 2>$null
+          if ($LASTEXITCODE -ne 0) { throw "collecting the main suite failed" }
+          $count = @($all | Where-Object { $_ -match '::' }).Count
+          Write-Host "main suite collects $count tests"
+
+      - name: Run the session pack
+        shell: pwsh
+        working-directory: src
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP "session.xml"
+          $out = Join-Path $env:RUNNER_TEMP "session-out.txt"
+          python -m pytest session/tests -q --tb=no --show-capture=no -p no:cacheprovider -o junit_family=xunit2 --junitxml="$report" -rf > $out 2>&1
+          $code = $LASTEXITCODE
+          Get-Content $out | Where-Object { $_ -match '^FAILED ' -or $_ -match '^ERROR ' }
+          Get-Content $out | Select-Object -Last 1
+          Write-Host "exit=$code"
+          exit $code
