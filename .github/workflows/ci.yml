@@ -58,10 +58,36 @@ jobs:
         shell: pwsh
         working-directory: src
         run: |
+          # عزل ملفات الواجهة: كل ملف بيفتح QApplication بيتشغل في عملية مستقلة،
+          # فخيط عالق في ملف ما يعلّقش باقي السويت. كل جزء بيكتب junit لوحده،
+          # وبعدين بيتجمّعوا في report.xml اللي خطوة التلخيص بتقراه زي ما هو.
           $report = Join-Path $env:RUNNER_TEMP 'report.xml'
           $codeFile = Join-Path $env:RUNNER_TEMP 'pytest-exit.txt'
-          python -m pytest -q --tb=no --show-capture=no -p no:cacheprovider -o junit_family=xunit2 --junitxml="$report" 2>&1 | Out-Null
-          $LASTEXITCODE | Out-File -FilePath $codeFile -Encoding ascii
+          $parts = Join-Path $env:RUNNER_TEMP 'junit-parts'
+          New-Item -ItemType Directory -Force -Path $parts | Out-Null
+          $files = @(Get-ChildItem -Recurse -File -Filter *.py -Path tests, session/tests | ForEach-Object { $_.FullName })
+          $gui = @($files | Where-Object { Select-String -Quiet -Path $_ -Pattern 'QApplication|QGuiApplication|PySide6' })
+          $rest = @($files | Where-Object { $gui -notcontains $_ })
+          $script:failed = 0
+          $script:part = 0
+          function Invoke-Chunk([string[]] $targets) {
+            $script:part++
+            $xml = Join-Path $parts ("part{0}.xml" -f $script:part)
+            $log = Join-Path $env:RUNNER_TEMP ("part{0}.log" -f $script:part)
+            $pytestArgs = @('-m', 'pytest', '-q', '--tb=no', '--show-capture=no', '-p', 'no:cacheprovider', '-o', 'junit_family=xunit2', "--junitxml=$xml") + $targets
+            $proc = Start-Process -FilePath python -ArgumentList $pytestArgs -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError $log
+            if (-not $proc.WaitForExit(600000)) {
+              $proc.Kill()
+              Write-Host ("TIMEOUT after 10 minutes: {0}" -f ($targets -join ', '))
+              $script:failed = 1
+            } elseif ($proc.ExitCode -ne 0) {
+              $script:failed = 1
+            }
+          }
+          if ($rest.Count -gt 0) { Invoke-Chunk $rest }
+          foreach ($f in $gui) { Invoke-Chunk @($f) }
+          python -c "import glob,os,xml.etree.ElementTree as ET; out=ET.Element('testsuites'); [out.append(ET.parse(p).getroot()) for p in sorted(glob.glob(os.path.join(os.environ['RUNNER_TEMP'],'junit-parts','*.xml')))]; ET.ElementTree(out).write(os.path.join(os.environ['RUNNER_TEMP'],'report.xml'))"
+          $script:failed | Out-File -FilePath $codeFile -Encoding ascii
           Write-Host "test run finished"
 
       - name: Summarise (counts and names of failing tests)
