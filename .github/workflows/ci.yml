@@ -10,13 +10,15 @@ on:
         required: false
         type: string
   push:
-    branches: ["main"]
+    branches:
+      - main
+      - "fix/**"
 
 permissions:
   contents: read
 
 concurrency:
-  group: private-tests-${{ inputs.ref || 'main' }}
+  group: private-tests-${{ inputs.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -34,7 +36,7 @@ jobs:
         with:
           repository: HassanAlBarshoumy/haseela
           token: ${{ secrets.CI_PAT }}
-          ref: ${{ inputs.ref || 'main' }}
+          ref: ${{ inputs.ref || github.ref_name }}
           path: src
           fetch-depth: 1
           persist-credentials: false
