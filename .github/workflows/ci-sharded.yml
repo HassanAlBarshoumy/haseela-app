@@ -1,9 +1,8 @@
-name: Private tests (read-only harness)
+name: Private tests (4 shards)
 
 # Manual only, or a push to this repository's main branch by its owner.
-# The trial branch is listed while the split is being measured; drop it once
-# the numbers are agreed.
 # Never pull_request, so a fork never receives the private-source token.
+# ci.yml stays as the single-job full run and remains a working fallback.
 on:
   workflow_dispatch:
     inputs:
@@ -12,7 +11,7 @@ on:
         required: false
         type: string
   push:
-    branches: ["main", "ci/4-shards"]
+    branches: ["main"]
 
 permissions:
   contents: read
