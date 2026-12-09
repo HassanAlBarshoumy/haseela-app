@@ -82,27 +82,62 @@ jobs:
           if ($mine.Count -eq 0) { throw "shard ${{ matrix.shard }} selected no files" }
           $mine | Set-Content -Encoding utf8 ..\mine.txt
 
-      # Every byte of pytest output goes to a temporary report that dies with
-      # the runner. Only pass/fail counts are printed: never test names, file
-      # paths, source lines or tracebacks.
-      - name: Run tests (output withheld)
+      # The junit report never leaves the runner and is never uploaded: it
+      # carries the private project's test names and file paths, and this
+      # repository is public. Only counts are uploaded; the names of failing
+      # tests are printed to this job's own log, which is what a red shard
+      # needs to be diagnosable.
+      - name: Run tests (names of failures only)
         shell: pwsh
         working-directory: src
         run: |
           $report = Join-Path $env:RUNNER_TEMP "report.xml"
           $codeFile = Join-Path $env:RUNNER_TEMP "pytest-exit.txt"
+          $outFile = Join-Path $env:RUNNER_TEMP "pytest-out.txt"
           $files = @(Get-Content ..\mine.txt)
-          python -m pytest -q --tb=no --show-capture=no -p no:cacheprovider -o junit_family=xunit2 --junitxml="$report" @files 2>&1 | Out-Null
+          python -m pytest -q --tb=no --show-capture=no -p no:cacheprovider -o junit_family=xunit2 --junitxml="$report" -rf @files > $outFile 2>&1
           $LASTEXITCODE | Out-File -FilePath $codeFile -Encoding ascii
+          Get-Content $outFile | Where-Object { $_ -match '^FAILED ' -or $_ -match '^ERROR ' }
           Copy-Item $report ..\report-${{ matrix.shard }}.xml -ErrorAction SilentlyContinue
           Write-Host "shard ${{ matrix.shard }} test run finished"
 
-      - name: Keep this shard's report
+      - name: Counts for this shard
+        if: always()
+        shell: python
+        working-directory: src
+        run: |
+          import json
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+
+          keys = ("tests", "failures", "errors", "skipped")
+          counts = {key: 0 for key in keys}
+          path = os.path.join(os.environ["RUNNER_TEMP"], "report.xml")
+          try:
+              root = ET.parse(path).getroot()
+          except Exception:
+              print("no shard report was produced")
+              root = None
+          if root is not None:
+              suites = [root] if root.tag == "testsuite" else list(root)
+              for suite in suites:
+                  for key in keys:
+                      counts[key] += int(suite.get(key, 0) or 0)
+          print(
+              "shard ${{ matrix.shard }}: tests={tests} failures={failures} errors={errors} skipped={skipped}".format(
+                  **counts
+              )
+          )
+          with open(os.path.join("..", "counts-${{ matrix.shard }}.json"), "w") as handle:
+              json.dump(counts, handle)
+
+      - name: Keep this shard's counts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: shard-${{ matrix.shard }}
-          path: report-${{ matrix.shard }}.xml
+          name: counts-${{ matrix.shard }}
+          path: counts-${{ matrix.shard }}.json
           if-no-files-found: warn
           retention-days: 1
 
@@ -144,7 +179,7 @@ jobs:
           "expected=$count" | Out-File -Encoding utf8 $env:GITHUB_ENV
           Write-Host "the whole suite collects $count tests"
 
-      - name: Download every shard report
+      - name: Download every shard's counts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           path: reports
@@ -153,28 +188,24 @@ jobs:
         shell: python
         run: |
           import glob
+          import json
           import os
           import sys
-          import xml.etree.ElementTree as ET
 
           keys = ("tests", "failures", "errors", "skipped")
           totals = {key: 0 for key in keys}
           per_shard = []
-          files = sorted(glob.glob(os.path.join("reports", "**", "*.xml"), recursive=True))
+          files = sorted(glob.glob(os.path.join("reports", "**", "*.json"), recursive=True))
           for path in files:
               try:
-                  root = ET.parse(path).getroot()
-              except ET.ParseError:
-                  print(f"RESULT: FAIL (unreadable shard report {path})")
+                  with open(path) as handle:
+                      shard = json.load(handle)
+              except Exception:
+                  print(f"RESULT: FAIL (unreadable shard counts {path})")
                   sys.exit(1)
-              suites = [root] if root.tag == "testsuite" else list(root)
-              shard = {key: 0 for key in keys}
-              for suite in suites:
-                  for key in keys:
-                      shard[key] += int(suite.get(key, 0) or 0)
-              per_shard.append(shard)
+              per_shard.append({key: int(shard.get(key, 0) or 0) for key in keys})
               for key in keys:
-                  totals[key] += shard[key]
+                  totals[key] += per_shard[-1][key]
 
           for index, shard in enumerate(per_shard, start=1):
               print(
