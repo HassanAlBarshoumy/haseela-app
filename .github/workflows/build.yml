@@ -92,21 +92,44 @@ jobs:
 
       # مفتاح وسيط تقارير الأخطاء يُكتب في ملف غير متعقَّب قبل البناء ويُحذف بعده،
       # فلا يظهر في git ولا في أي سجل. غياب السر لا يفشل البناء، بل يعطّل التقارير.
-      - name: Write relay key module
+      - name: Write relay key files
         shell: pwsh
         env:
           RELAY_KEY: ${{ secrets.HASEELA_RELAY_KEY }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:RELAY_KEY)) {
-            Write-Warning "HASEELA_RELAY_KEY is not set; error reports will be disabled in this build."
-            $key = ""
-          } else {
-            $key = $env:RELAY_KEY.Trim()
+            Write-Error "HASEELA_RELAY_KEY is not set; refusing to build an app that cannot send error reports."
+            exit 1
           }
+          $key = $env:RELAY_KEY.Trim()
+
+          # احتياط أخير فقط: وحدة بايثون. الملف المشفّر تحت هو المسار الفعلي.
           $literal = ConvertTo-Json -InputObject $key -Compress
-          $content = "# Generated at build time. Never commit this file.`nRELAY_KEY = $literal`n"
-          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "src/_relay_key.py"), $content, [System.Text.UTF8Encoding]::new($false))
-          Write-Host "relay key module written (length: $($key.Length))"
+          $module = "# Generated at build time. Never commit this file.`nRELAY_KEY = $literal`n"
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "src/_relay_key.py"), $module, [System.Text.UTF8Encoding]::new($false))
+
+          # ملف البيانات المقروء وقت التشغيل: XOR مع تدفّق SHA-256 ثم base64.
+          # نفس الخوارزمية في error_reporter._keystream و _decode_key_text.
+          $seed = [System.Text.Encoding]::UTF8.GetBytes("haseela-relay-key-v1")
+          $keyBytes = [System.Text.Encoding]::UTF8.GetBytes($key)
+          $sha = [System.Security.Cryptography.SHA256]::Create()
+          $stream = New-Object 'System.Collections.Generic.List[byte]'
+          $counter = 0
+          while ($stream.Count -lt $keyBytes.Length) {
+            $buf = New-Object byte[] ($seed.Length + 4)
+            [Array]::Copy($seed, 0, $buf, 0, $seed.Length)
+            $buf[$seed.Length] = 0
+            $buf[$seed.Length + 1] = 0
+            $buf[$seed.Length + 2] = 0
+            $buf[$seed.Length + 3] = [byte]($counter -band 0xFF)
+            foreach ($b in $sha.ComputeHash($buf)) { $stream.Add($b) }
+            $counter++
+          }
+          $encrypted = New-Object byte[] $keyBytes.Length
+          for ($i = 0; $i -lt $keyBytes.Length; $i++) { $encrypted[$i] = $keyBytes[$i] -bxor $stream[$i] }
+          $encoded = [Convert]::ToBase64String($encrypted)
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "src/_relay_key.txt"), $encoded + "`n", [System.Text.UTF8Encoding]::new($false))
+          Write-Host ("relay key files written: encrypted length {0}, key length {1}" -f $encoded.Length, $key.Length)
 
       - name: Get Nuitka version
         id: nuitka-version
@@ -142,6 +165,7 @@ jobs:
             --include-data-dir=resources=resources `
             --include-data-file=dictionary.db=dictionary.db `
             --include-data-file=NOTICE.dictionary.txt=NOTICE.dictionary.txt `
+            --include-data-file=_relay_key.txt=_relay_key.txt `
             --include-package-data=vosk `
             --include-package-data=sherpa_onnx `
             --include-package-data=numpy `
@@ -206,27 +230,49 @@ jobs:
 
       # التأكد أن المفتاح دخل الحزمة فعلاً بلا طباعته: وجود وحدة _relay_key في
       # التوزيع أو وجود نص المفتاح داخل الملف التنفيذي يكفي.
+      # النص داخل haseela.exe ليس دليلًا على شيء: النسخ التي وصلت للمستخدمين كان
+      # فيها النص ولا مفتاح قابل للاستخدام. الشرط هنا: ملف البيانات موجود، مشفّر،
+      # وفكّه بفكّ التشفير الحقيقي في error_reporter يعطي السر نفسه.
       - name: Verify relay key in built bundle
         shell: pwsh
         env:
           RELAY_KEY: ${{ secrets.HASEELA_RELAY_KEY }}
         run: |
-          $module = @(Get-ChildItem "src/dist/main.dist" -Filter "_relay_key.*" -Recurse -ErrorAction SilentlyContinue)
-          $inExe = $false
-          if (-not [string]::IsNullOrWhiteSpace($env:RELAY_KEY)) {
-            $inExe = (Select-String -Path "src/dist/main.dist/haseela.exe" -Pattern $env:RELAY_KEY.Trim() -SimpleMatch -Quiet)
-          }
-          if ($module.Count -eq 0 -and -not $inExe) {
-            Write-Error "Relay key module missing from bundle"
+          $file = "src/dist/main.dist/_relay_key.txt"
+          if (-not (Test-Path $file)) {
+            Write-Error "Relay key file missing from bundle: $file"
             exit 1
           }
-          Write-Host ("relay-key-ok: module={0} in-exe={1}" -f ($module.Count -gt 0), $inExe)
+          $encoded = (Get-Content -LiteralPath $file -Raw).Trim()
+          if ([string]::IsNullOrWhiteSpace($encoded)) {
+            Write-Error "Relay key file is empty"
+            exit 1
+          }
+          if ($encoded.Contains($env:RELAY_KEY.Trim())) {
+            Write-Error "Relay key file contains the key in plain text"
+            exit 1
+          }
+          $decoded = python -c "import os, sys; sys.path.insert(0, 'src'); import error_reporter as er; k = er._decode_key_text(open('src/dist/main.dist/_relay_key.txt', encoding='utf-8').read()); print('ok:%d' % len(k) if k and k == os.environ['RELAY_KEY'].strip() else 'mismatch')"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Python could not read the relay key file"
+            exit 1
+          }
+          if ($decoded -notmatch '^ok:\d+$') {
+            Write-Error "Relay key in bundle does not decrypt to the repository secret (got: $decoded)"
+            exit 1
+          }
+          if ($decoded -ne ("ok:" + $env:RELAY_KEY.Trim().Length)) {
+            Write-Error "Relay key length mismatch (got: $decoded)"
+            exit 1
+          }
+          Write-Host ("relay-key-file-ok: encrypted=True decrypts=True length={0}" -f $env:RELAY_KEY.Trim().Length)
 
       - name: Remove relay key module
         if: always()
         shell: pwsh
         run: |
           Remove-Item -LiteralPath "src/_relay_key.py" -Force -ErrorAction SilentlyContinue
+          Remove-Item -LiteralPath "src/_relay_key.txt" -Force -ErrorAction SilentlyContinue
 
       # Nuitka intentionally skips DLLs and executables inside its data dirs
       # (it treats them as code), so the screen-reader helper DLLs that
@@ -429,6 +475,24 @@ jobs:
             exit 1
           }
           Write-Host "smoke-launch-ok: process stayed alive for 8s and haseela_media exists"
+
+          # المفتاح لازم يكون مقروءًا فعليًا داخل التطبيق المبني، لا مجرد موجود في الملف.
+          $logPath = Join-Path $env:APPDATA "Haseela\logs\haseela.log"
+          if (-not (Test-Path $logPath)) {
+            Write-Error "App log not found after smoke launch: $logPath"
+            exit 1
+          }
+          $logLines = Get-Content -LiteralPath $logPath
+          $sourceLine = @($logLines | Where-Object { $_ -match "relay-key-source:" } | Select-Object -Last 1)
+          if ($sourceLine.Count -eq 0) {
+            Write-Error "Built app did not report a relay key source line"
+            exit 1
+          }
+          if ($sourceLine[0] -notmatch "relay-key-source:\s*(env|file|module)\s*$") {
+            Write-Error ("Built app cannot load the relay key. Log line: " + $sourceLine[0])
+            exit 1
+          }
+          Write-Host ("smoke-launch-key-ok: " + $sourceLine[0].Trim())
 
       - name: Install Inno Setup
         shell: pwsh
