@@ -477,7 +477,7 @@ jobs:
           Write-Host "smoke-launch-ok: process stayed alive for 8s and haseela_media exists"
 
           # المفتاح لازم يكون مقروءًا فعليًا داخل التطبيق المبني، لا مجرد موجود في الملف.
-          $logPath = Join-Path $env:APPDATA "Haseela\haseela.log"
+          $logPath = Join-Path $env:APPDATA "Haseela\logs\haseela.log"
           if (-not (Test-Path $logPath)) {
             Write-Error "App log not found after smoke launch: $logPath"
             exit 1
