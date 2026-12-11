@@ -283,8 +283,6 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force src/dist/main.dist/lib/UniversalSpeech | Out-Null
           Copy-Item src/lib/UniversalSpeech/* src/dist/main.dist/lib/UniversalSpeech/ -Force
-          New-Item -ItemType Directory -Force src/dist/main.dist/lib/opus | Out-Null
-          Copy-Item src/lib/opus/* src/dist/main.dist/lib/opus/ -Force
           New-Item -ItemType Directory -Force src/dist/main.dist/resources/barq | Out-Null
           Copy-Item src/resources/barq/*.dll src/dist/main.dist/resources/barq/ -Force
           New-Item -ItemType Directory -Force src/dist/main.dist/bin | Out-Null
@@ -336,7 +334,6 @@ jobs:
             "src/dist/main.dist/bin/HaseelaActivate.exe",
             "src/dist/main.dist/lib/UniversalSpeech/UniversalSpeech.dll",
             "src/dist/main.dist/lib/UniversalSpeech/nvdaControllerClient.dll",
-            "src/dist/main.dist/lib/opus/libopus-0.dll",
             "src/dist/main.dist/resources/barq/barq.dll",
             "src/dist/main.dist/resources/barq/barq.tash",
             "src/dist/main.dist/resources/millionaire/questions.json.gz",
