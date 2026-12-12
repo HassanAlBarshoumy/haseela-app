@@ -75,6 +75,31 @@ jobs:
             exit 1
           }
 
+      # بند ٣٥: بناء من شيفرة أقدم تحت تاج أحدث بينشر إصدارًا كاذبًا ويدخل
+      # المستخدمين في حلقة تحديث. المصدر بيتعمل له checkout في src/، فالمقارنة
+      # على src/app_constants.py، والفحص على الوسوم والـpublish_tag صراحةً.
+      - name: Verify the tag matches APP_VERSION
+        shell: pwsh
+        env:
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
+        run: |
+          $tag = ""
+          if ($env:GITHUB_REF -like "refs/tags/v*") { $tag = $env:GITHUB_REF_NAME }
+          if (-not $tag) { $tag = $env:PUBLISH_TAG }
+          if (-not $tag) {
+            Write-Host "no release tag for this run; skipping the version check"
+            exit 0
+          }
+          $tag = $tag.TrimStart("v")
+          $line = Select-String -Path "src/app_constants.py" -Pattern '^APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $line) { Write-Error "APP_VERSION not found in src/app_constants.py"; exit 1 }
+          $app = $line.Matches[0].Groups[1].Value
+          if ($tag -ne $app) {
+            Write-Error "tag $tag does not match APP_VERSION $app"
+            exit 1
+          }
+          Write-Host "tag and APP_VERSION both $app"
+
       - name: Set up Python 3.15
         id: setup-python
         uses: actions/setup-python@v5
@@ -551,9 +576,12 @@ jobs:
             gh release create $tag --title "Haseela $tag" --notes-file notes.md --latest
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+          # بند ٣٠: اللقطة تُرفع كأصل مع بقية الملفات (القائمة تحت) حتى يقرأها
+          # البرنامج كمسار احتياطي عندما لا يستطيع الوصول لواجهة جيتهاب.
           gh release upload $tag `
             "src/installer/haseela-setup.exe" `
             "haseela-windows-portable.zip" `
             "SHA256SUMS" `
+            "src/resources/changelog.json" `
             --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
