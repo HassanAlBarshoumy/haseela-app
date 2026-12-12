@@ -582,13 +582,22 @@ jobs:
         shell: pwsh
         run: Compress-Archive -Path src/dist/main.dist/* -DestinationPath haseela-windows-portable.zip -Force
 
+      # الأرتيفاكت لازم يطلع مسطّح: لو رفعنا مسارين من مجلدين مختلفين،
+      # upload-artifact بيحفظ الشجرة نسبةً لـsrc، فالمثبّت ينزل في
+      # art/installer/haseela-setup.exe وinstall-test بيدوّر على
+      # art/haseela-setup.exe. بنجمعهم في مجلد واحد قبل الرفع.
+      - name: Stage the installer artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force art-staging | Out-Null
+          Copy-Item "src/installer/haseela-setup.exe" "art-staging/haseela-setup.exe" -Force
+          Copy-Item "src/resources/build_tag.txt" "art-staging/build_tag.txt" -Force
+
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: haseela-installer
-          path: |
-            src/installer/haseela-setup.exe
-            src/resources/build_tag.txt
+          path: art-staging
           retention-days: 14
 
       - name: Upload portable artifact
