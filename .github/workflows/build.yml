@@ -689,16 +689,22 @@ jobs:
       - name: Check the shortcut carries the notification identity
         shell: pwsh
         run: |
-          $group = Join-Path ([Environment]::GetFolderPath("Programs")) "حصيلة.lnk"
-          if (-not (Test-Path $group)) { Write-Error "start-menu shortcut missing"; exit 1 }
+          # Inno and the activator must write ONE shortcut, in the Programs root.
+          $programs = [Environment]::GetFolderPath("Programs")
+          $lnk = Join-Path $programs "حصيلة.lnk"
+          $duplicate = Join-Path $programs "حصيلة\حصيلة.lnk"
+          if (Test-Path $duplicate) { Write-Error "duplicate shortcut inside a group folder: $duplicate"; exit 1 }
+          if (-not (Test-Path $lnk)) { Write-Error "start-menu shortcut missing: $lnk"; exit 1 }
           $shell = New-Object -ComObject Shell.Application
-          $item = $shell.Namespace((Split-Path $group)).ParseName((Split-Path $group -Leaf))
-          if (-not $item) { Write-Error "cannot read the shortcut properties"; exit 1 }
+          $item = $shell.Namespace($programs).ParseName("حصيلة.lnk")
+          if (-not $item) { Write-Error "cannot open the shortcut with Shell.Application"; exit 1 }
           $aumid = [string]$item.ExtendedProperty("System.AppUserModel.ID")
           $clsid = [string]$item.ExtendedProperty("System.AppUserModel.ToastActivatorCLSID")
           Write-Host "shortcut AUMID=[$aumid] CLSID=[$clsid]"
+          if ([string]::IsNullOrWhiteSpace($aumid)) { Write-Error "shortcut has no AUMID property"; exit 1 }
+          if ([string]::IsNullOrWhiteSpace($clsid)) { Write-Error "shortcut has no toast activator CLSID property"; exit 1 }
           if ($aumid -ne "Haseela") { Write-Error "shortcut AUMID is '$aumid' not 'Haseela'"; exit 1 }
-          if ($clsid -ne "{CF4BBDA2-E567-4F4B-AE03-3AAFA73E80A8}") { Write-Error "shortcut toast CLSID is '$clsid'"; exit 1 }
+          if ($clsid.Trim("{", "}") -ne "CF4BBDA2-E567-4F4B-AE03-3AAFA73E80A8") { Write-Error "shortcut toast CLSID is '$clsid'"; exit 1 }
           $ls = "HKCU:\Software\Classes\CLSID\{CF4BBDA2-E567-4F4B-AE03-3AAFA73E80A8}\LocalServer32"
           if (-not (Test-Path $ls)) { Write-Error "LocalServer32 key missing"; exit 1 }
           $target = [string](Get-ItemProperty -Path $ls).'(default)'
