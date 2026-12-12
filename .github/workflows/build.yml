@@ -15,6 +15,10 @@ on:
           Leave empty to skip publishing (only tag pushes publish).
         required: false
         type: string
+      build_tag:
+        description: "Release tag this build will be published under, e.g. v2.4.0-beta.6. Written into resources/build_tag.txt so the app reports its own beta identity."
+        required: false
+        default: ""
   push:
     tags:
       - "v*"
@@ -85,8 +89,7 @@ jobs:
 
       # بند ٣٥: بناء من شيفرة أقدم تحت تاج أحدث بينشر إصدارًا كاذبًا ويدخل
       # المستخدمين في حلقة تحديث. المصدر بيتعمل له checkout في src/، فالمقارنة
-      # على src/app_constants.py عبر src/tag_guard.py، والفحص على الوسوم
-      # والـpublish_tag صراحةً. الحارس بيقبل التاج التجريبي بنفس الرقم.
+      # على src/app_constants.py، والفحص على الوسوم والـpublish_tag صراحةً.
       - name: Verify the tag matches APP_VERSION
         shell: pwsh
         env:
@@ -95,9 +98,27 @@ jobs:
           $tag = ""
           if ($env:GITHUB_REF -like "refs/tags/v*") { $tag = $env:GITHUB_REF_NAME }
           if (-not $tag) { $tag = $env:PUBLISH_TAG }
+          if (-not $tag) {
+            Write-Host "no release tag for this run; skipping the version check"
+            exit 0
+          }
           if (-not (Test-Path "src/tag_guard.py")) { Write-Error "src/tag_guard.py not found in the checked-out source"; exit 1 }
           python src/tag_guard.py "$tag" src/app_constants.py
           if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      # وسم البناء: النسخة التجريبية بتقول عن نفسها رقم الإصدار الأساسي
+      # (2.4.0)، فبدون الملف ده مقارنة اكتمال التثبيت بتفشل بعد كل تثبيت
+      # ناجح، والترقية للمستقر ما بتظهرش. الملف بيشيب مع resources/.
+      - name: Record the build tag
+        shell: pwsh
+        env:
+          BUILD_TAG: ${{ inputs.build_tag }}
+        run: |
+          New-Item -ItemType Directory -Force src/resources | Out-Null
+          if ([string]::IsNullOrWhiteSpace($env:BUILD_TAG)) {
+            Write-Warning "no build_tag input; the app will report APP_VERSION only"
+          }
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "src/resources/build_tag.txt"), $env:BUILD_TAG, [System.Text.UTF8Encoding]::new($false))
 
       - name: Install dependencies
         shell: pwsh
@@ -534,7 +555,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: haseela-installer
-          path: src/installer/haseela-setup.exe
+          path: |
+            src/installer/haseela-setup.exe
+            src/resources/build_tag.txt
           retention-days: 14
 
       - name: Upload portable artifact
@@ -563,7 +586,9 @@ jobs:
           # الإصدار التجريبي يُعلَّم prerelease ولا يصير "latest" أبدًا، وإلا
           # صار البيتا هو أحدث إصدار يراه كل المستخدمين. نفس منطق المستودع الخاص.
           $prerelease = $false
-          if ($tag -match '(?i)(beta|rc|alpha)') { $prerelease = $true }
+          # علامة ما قبل الإصدار من tag_guard (beta, rc, alpha, b, preview, dev)
+          # بدل regex ضيق كان بينشر v2.5.0-b1 كإصدار كامل.
+          if ((python src/tag_guard.py --prerelease $tag).Trim() -eq "true") { $prerelease = $true }
           # قابل لإعادة التشغيل: إن كان الإصدار موجوداً (أُنشئ من الواجهة مثلاً)
           # تُحدَّث بياناته وتُرفع الملفات إليه بدل أن تفشل الخطوة.
           gh release view $tag 2>$null | Out-Null
