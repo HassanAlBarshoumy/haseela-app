@@ -1,0 +1,69 @@
+name: Install smoke (diagnostic)
+
+# فحص تشخيصي: ينزّل مثبّتًا مبنيًا من تشغيل سابق، يثبّته صامتًا على ويندوز،
+# ويتأكد إن الملفات وصلت فعلًا لمجلد التثبيت. لا يبني شيئًا ولا ينشر شيئًا.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run id that produced the haseela-installer artifact
+        required: true
+        default: "48847961333"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download the installer artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download ${{ inputs.run_id }} --repo ${{ github.repository }} --name haseela-installer --dir art
+          if ($LASTEXITCODE -ne 0) { Write-Error "artifact download failed"; exit 1 }
+          Get-ChildItem -Path art -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
+
+      - name: Install silently and verify the app lands
+        shell: pwsh
+        run: |
+          $installer = Join-Path (Get-Location) "art\haseela-setup.exe"
+          if (-not (Test-Path $installer)) { Write-Error "installer not found: $installer"; exit 1 }
+          $target = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
+          $exe = Join-Path $target "haseela.exe"
+          $log = Join-Path (Get-Location) "install.log"
+          if (Test-Path $target) { Remove-Item -Path $target -Recurse -Force -ErrorAction SilentlyContinue }
+          $proc = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$log")
+          Write-Host "installer exit code: $($proc.ExitCode)"
+          if (Test-Path $log) {
+            Write-Host "---- installer log ----"
+            Get-Content -LiteralPath $log | Write-Host
+            Write-Host "---- end installer log ----"
+          } else {
+            Write-Warning "no installer log at $log"
+          }
+          $files = @(Get-ChildItem -Path $target -Recurse -Force -ErrorAction SilentlyContinue)
+          Write-Host ("installed file count: {0}" -f $files.Count)
+          if ($files.Count -eq 0) {
+            Write-Error "install directory is empty after the installer ran: $target"
+            exit 1
+          }
+          if (-not (Test-Path $exe)) {
+            Write-Error "haseela.exe is missing from $target"
+            $files | Select-Object -First 40 FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
+            exit 1
+          }
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $app = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 8
+          $app.Refresh()
+          if ($app.HasExited) {
+            Write-Error "installed haseela.exe exited during the smoke launch with code $($app.ExitCode)"
+            exit 1
+          }
+          Stop-Process -Id $app.Id -Force
+          Write-Host ("install-smoke-ok: exe present, files={0}, stayed alive 8s" -f $files.Count)
