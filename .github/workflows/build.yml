@@ -686,6 +686,26 @@ jobs:
           $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "حصيلة.lnk"
           if (-not (Test-Path $shortcut)) { Write-Error "start-menu shortcut missing"; exit 1 }
 
+      - name: Check the shortcut carries the notification identity
+        shell: pwsh
+        run: |
+          $group = Join-Path ([Environment]::GetFolderPath("Programs")) "حصيلة.lnk"
+          if (-not (Test-Path $group)) { Write-Error "start-menu shortcut missing"; exit 1 }
+          $shell = New-Object -ComObject Shell.Application
+          $item = $shell.Namespace((Split-Path $group)).ParseName((Split-Path $group -Leaf))
+          if (-not $item) { Write-Error "cannot read the shortcut properties"; exit 1 }
+          $aumid = [string]$item.ExtendedProperty("System.AppUserModel.ID")
+          $clsid = [string]$item.ExtendedProperty("System.AppUserModel.ToastActivatorCLSID")
+          Write-Host "shortcut AUMID=[$aumid] CLSID=[$clsid]"
+          if ($aumid -ne "Haseela") { Write-Error "shortcut AUMID is '$aumid' not 'Haseela'"; exit 1 }
+          if ($clsid -ne "{CF4BBDA2-E567-4F4B-AE03-3AAFA73E80A8}") { Write-Error "shortcut toast CLSID is '$clsid'"; exit 1 }
+          $ls = "HKCU:\Software\Classes\CLSID\{CF4BBDA2-E567-4F4B-AE03-3AAFA73E80A8}\LocalServer32"
+          if (-not (Test-Path $ls)) { Write-Error "LocalServer32 key missing"; exit 1 }
+          $target = [string](Get-ItemProperty -Path $ls).'(default)'
+          Write-Host "LocalServer32=[$target]"
+          $exe = $target -replace '"', ''
+          if (-not (Test-Path $exe)) { Write-Error "LocalServer32 points at a missing file: $exe"; exit 1 }
+
       - name: Launch the app and confirm it is running
         shell: pwsh
         run: |
@@ -718,6 +738,10 @@ jobs:
           if (Get-ItemProperty "HKCU:\Software\Haseela" -ErrorAction SilentlyContinue) {
             Write-Error "activator registry key left behind"; exit 1
           }
+          $aumidKey = "HKCU:\Software\Classes\AppUserModelId\Haseela"
+          if (Test-Path $aumidKey) { Write-Error "AUMID key left behind"; exit 1 }
+          $clsidKey = "HKCU:\Software\Classes\CLSID\{CF4BBDA2-E567-4F4B-AE03-3AAFA73E80A8}"
+          if (Test-Path $clsidKey) { Write-Error "activator CLSID key left behind"; exit 1 }
           $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "حصيلة.lnk"
           if (Test-Path $shortcut) { Write-Error "shortcut left behind"; exit 1 }
           Write-Host "uninstall cleaned up"
