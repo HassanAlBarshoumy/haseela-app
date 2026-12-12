@@ -1,0 +1,607 @@
+name: Build Haseela installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: >-
+          Optional private-source ref (branch, tag or commit SHA) to build.
+          Defaults to the default branch (main) of the private repo.
+        required: false
+        type: string
+      publish_tag:
+        description: >-
+          Optional release tag to publish the built installer under.
+          Leave empty to skip publishing (only tag pushes publish).
+        required: false
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout release repository
+        uses: actions/checkout@v4
+
+      # Source stays private; this token only needs read access to it.
+      # fetch-depth: 0 pulls full history so the release-notes generator
+      # (the next step) can classify commits since the last release.
+      # The private repo never holds tags (pushing one there would burn
+      # paid Actions minutes), so the default ref is its main branch.
+      - name: Checkout private source
+        uses: actions/checkout@v4
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: ${{ inputs.ref || 'main' }}
+          path: src
+          fetch-depth: 0
+
+      # Notes and the bundled changelog must exist BEFORE the build: notes.md
+      # feeds the publish step, and src/resources/changelog.json is packed into
+      # the app (Nuitka --include-data-dir=resources) so the in-app changelog
+      # window works offline and already knows the release being built.
+      - name: Generate release notes and changelog snapshot
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = ""
+          if ($env:GITHUB_REF -like "refs/tags/v*") { $tag = $env:GITHUB_REF_NAME }
+          ./.github/scripts/generate-notes.ps1 `
+            -RepoFullName "$env:GITHUB_REPOSITORY" `
+            -SourcePath src `
+            -CurrentTag $tag `
+            -OutFile notes.md `
+            -ChangelogOut src/resources/changelog.json
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Test-Path "src/resources/changelog.json")) {
+            Write-Host "::error::changelog snapshot was not generated"
+            exit 1
+          }
+          if ($tag -and -not (Test-Path "notes.md")) {
+            Write-Host "::error::release notes were not generated for $tag"
+            exit 1
+          }
+
+      - name: Set up Python 3.15
+        id: setup-python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: src/requirements.txt
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r src/requirements.txt
+          python -m pip install --upgrade nuitka
+
+      # مفتاح وسيط تقارير الأخطاء يُكتب في ملف غير متعقَّب قبل البناء ويُحذف بعده،
+      # فلا يظهر في git ولا في أي سجل. غياب السر لا يفشل البناء، بل يعطّل التقارير.
+      - name: Write relay key files
+        shell: pwsh
+        env:
+          RELAY_KEY: ${{ secrets.HASEELA_RELAY_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:RELAY_KEY)) {
+            Write-Error "HASEELA_RELAY_KEY is not set; refusing to build an app that cannot send error reports."
+            exit 1
+          }
+          $key = $env:RELAY_KEY.Trim()
+
+          # احتياط أخير فقط: وحدة بايثون. الملف المشفّر تحت هو المسار الفعلي.
+          $literal = ConvertTo-Json -InputObject $key -Compress
+          $module = "# Generated at build time. Never commit this file.`nRELAY_KEY = $literal`n"
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "src/_relay_key.py"), $module, [System.Text.UTF8Encoding]::new($false))
+
+          # ملف البيانات المقروء وقت التشغيل: XOR مع تدفّق SHA-256 ثم base64.
+          # نفس الخوارزمية في error_reporter._keystream و _decode_key_text.
+          $seed = [System.Text.Encoding]::UTF8.GetBytes("haseela-relay-key-v1")
+          $keyBytes = [System.Text.Encoding]::UTF8.GetBytes($key)
+          $sha = [System.Security.Cryptography.SHA256]::Create()
+          $stream = New-Object 'System.Collections.Generic.List[byte]'
+          $counter = 0
+          while ($stream.Count -lt $keyBytes.Length) {
+            $buf = New-Object byte[] ($seed.Length + 4)
+            [Array]::Copy($seed, 0, $buf, 0, $seed.Length)
+            $buf[$seed.Length] = 0
+            $buf[$seed.Length + 1] = 0
+            $buf[$seed.Length + 2] = 0
+            $buf[$seed.Length + 3] = [byte]($counter -band 0xFF)
+            foreach ($b in $sha.ComputeHash($buf)) { $stream.Add($b) }
+            $counter++
+          }
+          $encrypted = New-Object byte[] $keyBytes.Length
+          for ($i = 0; $i -lt $keyBytes.Length; $i++) { $encrypted[$i] = $keyBytes[$i] -bxor $stream[$i] }
+          $encoded = [Convert]::ToBase64String($encrypted)
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "src/_relay_key.txt"), $encoded + "`n", [System.Text.UTF8Encoding]::new($false))
+          Write-Host ("relay key files written: encrypted length {0}, key length {1}" -f $encoded.Length, $key.Length)
+
+      - name: Get Nuitka version
+        id: nuitka-version
+        shell: pwsh
+        run: |
+          $v = (python -m nuitka --version | Select-Object -First 1).Trim()
+          if (-not $v) { Write-Error "Could not determine Nuitka version"; exit 1 }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Nuitka version: $v"
+
+      - name: Restore Nuitka cache
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\Nuitka\Nuitka\Cache
+          key: nuitka-${{ runner.os }}-py${{ steps.setup-python.outputs.python-version || '3.15' }}-nk${{ steps.nuitka-version.outputs.version }}-${{ hashFiles('src/requirements.txt', '.github/workflows/build.yml') }}
+          restore-keys: |
+            nuitka-${{ runner.os }}-py${{ steps.setup-python.outputs.python-version || '3.15' }}-nk${{ steps.nuitka-version.outputs.version }}-
+            nuitka-${{ runner.os }}-
+
+      - name: Build standalone EXE with Nuitka
+        working-directory: src
+        shell: pwsh
+        run: |
+          python -m nuitka `
+            --standalone `
+            --windows-disable-console `
+            --assume-yes-for-downloads `
+            --enable-plugin=pyside6 `
+            --include-qt-plugins=multimedia `
+            --include-data-dir=locales=locales `
+            --include-data-dir=lib=lib `
+            --include-data-dir=bin=bin `
+            --include-data-dir=resources=resources `
+            --include-data-file=dictionary.db=dictionary.db `
+            --include-data-file=NOTICE.dictionary.txt=NOTICE.dictionary.txt `
+            --include-data-file=_relay_key.txt=_relay_key.txt `
+            --include-package-data=vosk `
+            --include-package-data=sherpa_onnx `
+            --include-package-data=numpy `
+            --include-module=sounddevice `
+            --include-module=anki_attachments `
+            --include-module=anki_reader `
+            --include-module=anki_writer `
+            --include-module=media_store `
+            --include-module=smoke_checks `
+            --include-module=_relay_key `
+            --include-module=import_profile_store `
+            --include-module=ui.windows.deck_ops `
+            --include-module=ui.windows.review_scope `
+            --include-module=ui.windows.deck_move `
+            --include-module=ui.windows.lessons `
+            --include-module=ui.windows.lesson_editor `
+            --include-module=lesson_player `
+            --include-module=lesson_markup `
+            --include-module=ui.windows.import_worker `
+            --include-module=ui_kit.anki_mapping_widget `
+            --include-module=ui_kit.app_preferences `
+            --include-module=ui_kit.card_list_model `
+            --include-module=ui_kit.card_media_widget `
+            --include-module=ui_kit.extra_fields_widget `
+            --include-module=ui_kit.rich_card_view `
+            --include-module=ui_kit.card_fields_access `
+            --include-module=ui_kit.deck_tree `
+            --include-package-data=_sounddevice_data `
+            --include-package=certifi `
+            --include-package-data=certifi `
+            --include-package=websockets `
+            --include-package-data=websockets `
+            --include-package=edge_tts `
+            --include-package-data=edge_tts `
+            --include-package=aiohttp `
+            --include-package-data=aiohttp `
+            --include-package=multidict `
+            --include-package=yarl `
+            --include-package=frozenlist `
+            --include-package=propcache `
+            --include-package=aiosignal `
+            --include-package=comtypes `
+            --include-package-data=comtypes `
+            --include-package=keyring `
+            --include-package=win32ctypes `
+            --include-package=jaraco.classes `
+            --include-package=jaraco.functools `
+            --include-package=jaraco.context `
+            --include-package=more_itertools `
+            --include-package=winrt `
+            --include-package-data=winrt `
+            --include-package=win32com `
+            --include-package-data=win32com `
+            --include-package=win32comext `
+            --include-package-data=win32comext `
+            --include-module=pythoncom `
+            --include-module=pywintypes `
+            --output-filename="haseela.exe" `
+            --output-dir=dist `
+            main.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # التأكد أن المفتاح دخل الحزمة فعلاً بلا طباعته: وجود وحدة _relay_key في
+      # التوزيع أو وجود نص المفتاح داخل الملف التنفيذي يكفي.
+      # النص داخل haseela.exe ليس دليلًا على شيء: النسخ التي وصلت للمستخدمين كان
+      # فيها النص ولا مفتاح قابل للاستخدام. الشرط هنا: ملف البيانات موجود، مشفّر،
+      # وفكّه بفكّ التشفير الحقيقي في error_reporter يعطي السر نفسه.
+      - name: Verify relay key in built bundle
+        shell: pwsh
+        env:
+          RELAY_KEY: ${{ secrets.HASEELA_RELAY_KEY }}
+        run: |
+          $file = "src/dist/main.dist/_relay_key.txt"
+          if (-not (Test-Path $file)) {
+            Write-Error "Relay key file missing from bundle: $file"
+            exit 1
+          }
+          $encoded = (Get-Content -LiteralPath $file -Raw).Trim()
+          if ([string]::IsNullOrWhiteSpace($encoded)) {
+            Write-Error "Relay key file is empty"
+            exit 1
+          }
+          if ($encoded.Contains($env:RELAY_KEY.Trim())) {
+            Write-Error "Relay key file contains the key in plain text"
+            exit 1
+          }
+          $decoded = python -c "import os, sys; sys.path.insert(0, 'src'); import error_reporter as er; k = er._decode_key_text(open('src/dist/main.dist/_relay_key.txt', encoding='utf-8').read()); print('ok:%d' % len(k) if k and k == os.environ['RELAY_KEY'].strip() else 'mismatch')"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Python could not read the relay key file"
+            exit 1
+          }
+          if ($decoded -notmatch '^ok:\d+$') {
+            Write-Error "Relay key in bundle does not decrypt to the repository secret (got: $decoded)"
+            exit 1
+          }
+          if ($decoded -ne ("ok:" + $env:RELAY_KEY.Trim().Length)) {
+            Write-Error "Relay key length mismatch (got: $decoded)"
+            exit 1
+          }
+          Write-Host ("relay-key-file-ok: encrypted=True decrypts=True length={0}" -f $env:RELAY_KEY.Trim().Length)
+
+      - name: Remove relay key module
+        if: always()
+        shell: pwsh
+        run: |
+          Remove-Item -LiteralPath "src/_relay_key.py" -Force -ErrorAction SilentlyContinue
+          Remove-Item -LiteralPath "src/_relay_key.txt" -Force -ErrorAction SilentlyContinue
+
+      # Nuitka intentionally skips DLLs and executables inside its data dirs
+      # (it treats them as code), so the screen-reader helper DLLs that
+      # UniversalSpeechEngine loads at runtime are copied in explicitly.
+      # The same rule strips executables, hence HaseelaActivate.exe too.
+      - name: Copy native helpers
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force src/dist/main.dist/lib/UniversalSpeech | Out-Null
+          Copy-Item src/lib/UniversalSpeech/* src/dist/main.dist/lib/UniversalSpeech/ -Force
+          New-Item -ItemType Directory -Force src/dist/main.dist/resources/barq | Out-Null
+          Copy-Item src/resources/barq/*.dll src/dist/main.dist/resources/barq/ -Force
+          New-Item -ItemType Directory -Force src/dist/main.dist/bin | Out-Null
+          if (Test-Path src/bin/HaseelaActivate.exe) {
+            Copy-Item src/bin/HaseelaActivate.exe src/dist/main.dist/bin/HaseelaActivate.exe -Force
+          } else {
+            Write-Warning "src/bin/HaseelaActivate.exe not found; activation will be disabled in this build."
+          }
+          $pywinSys32 = "src/venv/Lib/site-packages/pywin32_system32"
+          foreach ($pat in @("pythoncom*.dll", "pywintypes*.dll")) {
+            $found = @(Get-ChildItem -Path $pywinSys32 -Filter $pat -ErrorAction SilentlyContinue)
+            if ($found.Count -eq 0) { continue }
+            foreach ($f in $found) {
+              Copy-Item $f.FullName (Join-Path "src/dist/main.dist" $f.Name) -Force
+            }
+          }
+
+          # ملحق multimedia ومكتبات ffmpeg: بدونهما يحمّل QMediaPlayer الملف
+          # ولا يفكّ ترميزه، فيفشل فحص الصوت داخل الحزمة المبنية.
+          $pyside = "src/venv/Lib/site-packages/PySide6"
+          if (Test-Path $pyside) {
+            $mmPlugins = Join-Path $pyside "Qt6/plugins/multimedia"
+            if (Test-Path $mmPlugins) {
+              $mmTarget = "src/dist/main.dist/PySide6/qt-plugins/multimedia"
+              New-Item -ItemType Directory -Force $mmTarget | Out-Null
+              Copy-Item (Join-Path $mmPlugins "*") $mmTarget -Recurse -Force
+            } else {
+              Write-Warning "Qt multimedia plugin folder not found under PySide6"
+            }
+            foreach ($pat in @("avcodec*.dll", "avformat*.dll", "avutil*.dll", "swresample*.dll", "swscale*.dll", "avdevice*.dll", "avfilter*.dll")) {
+              $found = @(Get-ChildItem -Path $pyside -Filter $pat -ErrorAction SilentlyContinue)
+              foreach ($f in $found) {
+                Copy-Item $f.FullName (Join-Path "src/dist/main.dist" $f.Name) -Force
+              }
+            }
+          }
+      - name: Verify build output
+        shell: pwsh
+        run: |
+          $required = @(
+            "src/dist/main.dist/haseela.exe",
+            "src/dist/main.dist/dictionary.db",
+            "src/dist/main.dist/NOTICE.dictionary.txt",
+            "src/dist/main.dist/sherpa_onnx",
+            "src/dist/main.dist/resources",
+            "src/dist/main.dist/resources/changelog.json",
+            "src/dist/main.dist/resources/help_en.html",
+            "src/dist/main.dist/locales/en/LC_MESSAGES/haseela.mo",
+            "src/dist/main.dist/bin/HaseelaActivate.exe",
+            "src/dist/main.dist/lib/UniversalSpeech/UniversalSpeech.dll",
+            "src/dist/main.dist/lib/UniversalSpeech/nvdaControllerClient.dll",
+            "src/dist/main.dist/resources/barq/barq.dll",
+            "src/dist/main.dist/resources/barq/barq.tash",
+            "src/dist/main.dist/resources/millionaire/questions.json.gz",
+            "src/dist/main.dist/resources/help_ar.html",
+            "src/dist/main.dist/resources/dictionary/arabic_words.txt.gz"
+          )
+          $pywinDlls = @(Get-ChildItem "src/dist/main.dist/pythoncom*.dll","src/dist/main.dist/pywintypes*.dll" -ErrorAction SilentlyContinue)
+          if ($pywinDlls.Count -lt 2) {
+            Write-Error "Missing pywin32 runtime DLLs in bundle (pythoncom*.dll/pywintypes*.dll)"
+            exit 1
+          }
+          foreach ($f in $required) {
+            if (-not (Test-Path $f)) {
+              Write-Error "Missing from bundle: $f"
+              exit 1
+            }
+          }
+          if (Test-Path src/bin/HaseelaActivate.exe) {
+            if (-not (Test-Path "src/dist/main.dist/bin/HaseelaActivate.exe")) {
+              Write-Error "Missing bundled activation helper"
+              exit 1
+            }
+          }
+          Get-ChildItem src/dist/main.dist | Select-Object Name, Length
+
+      - name: Smoke test critical bundle modules
+        shell: pwsh
+        run: |
+          $bundle = "src/dist/main.dist"
+          $exe = Join-Path $bundle "haseela.exe"
+          $requiredModules = @(
+            "edge_tts", "aiohttp", "websockets", "certifi", "comtypes",
+            "winrt", "win32com", "win32comext", "keyring", "vosk", "sherpa_onnx", "sounddevice"
+          )
+          $missing = @()
+          foreach ($mod in $requiredModules) {
+            $dirPath = Join-Path $bundle $mod
+            $hasDir = Test-Path $dirPath
+            $hasFile = @(Get-ChildItem -Path $bundle -Filter "$mod*" -File -ErrorAction SilentlyContinue | Select-Object -First 1).Count -gt 0
+            $hasNested = @(Get-ChildItem -Path $bundle -Recurse -Filter "${mod}*" -File -ErrorAction SilentlyContinue | Select-Object -First 1).Count -gt 0
+            $hasInExe = (Test-Path $exe) -and (Select-String -Path $exe -Pattern $mod -SimpleMatch -Quiet)
+            if (-not ($hasDir -or $hasFile -or $hasNested -or $hasInExe)) {
+              $missing += $mod
+            }
+          }
+          if ($missing.Count -gt 0) {
+            $missing | ForEach-Object { Write-Error "Missing bundled module: $_" }
+            exit 1
+          }
+          Write-Host "smoke-ok"
+
+      # Qt Multimedia carries card-audio playback (QMediaPlayer/QAudioOutput).
+      # A PySide6-Essentials-only build drops these DLLs, so fail here instead
+      # of shipping a silent regression. No local build is used.
+      - name: Verify Qt Multimedia in built bundle
+        shell: pwsh
+        run: |
+          $bundle = "src/dist/main.dist"
+          $multimedia = @(Get-ChildItem -Path $bundle -Recurse -Filter "Qt6Multimedia*.dll" -ErrorAction SilentlyContinue)
+          if ($multimedia.Count -eq 0) {
+            Write-Error "Qt Multimedia DLLs missing from bundle; card audio would not play"
+            exit 1
+          }
+          $mmPlugin = @(Get-ChildItem -Path $bundle -Recurse -Filter "*ffmpegmediaplugin*.dll" -ErrorAction SilentlyContinue)
+          if ($mmPlugin.Count -eq 0) {
+            Write-Error "Qt multimedia backend plugin missing from bundle; media playback would fail"
+            exit 1
+          }
+          $exe = Join-Path $bundle "haseela.exe"
+          $audioSymbols = @("QMediaPlayer", "QAudioOutput")
+          foreach ($symbol in $audioSymbols) {
+            $inExe = (Test-Path $exe) -and (Select-String -Path $exe -Pattern $symbol -SimpleMatch -Quiet -ErrorAction SilentlyContinue)
+            $inPyd = @(Get-ChildItem -Path $bundle -Recurse -Filter "*QtMultimedia*.pyd" -ErrorAction SilentlyContinue | Select-Object -First 1).Count -gt 0
+            if (-not ($inExe -or $inPyd)) {
+              Write-Error "Audio class $symbol missing from bundle"
+              exit 1
+            }
+          }
+          Write-Host ("qt-multimedia-ok: " + (($multimedia | ForEach-Object { $_.Name }) -join ", "))
+
+      # Exercise the media classes inside the built bundle itself: it is not
+      # enough for the DLLs to be present. No audible output is required.
+      - name: Built bundle media smoke
+        shell: pwsh
+        run: |
+          $exe = "src/dist/main.dist/haseela.exe"
+          if (-not (Test-Path $exe)) {
+            Write-Error "Built EXE not found for media smoke"
+            exit 1
+          }
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $env:HASEELA_SMOKE_MEDIA = "1"
+          # التطبيق مبني بلا نافذة كونسول (--windows-disable-console)، وPowerShell
+          # لا ينتظر تطبيقات الواجهة عند تشغيلها بـ &، فيكون $LASTEXITCODE فارغاً
+          # ونفشل الخطوة دائماً. لذلك نستخدم Start-Process -Wait كما في خطوة التشغيل.
+          $outFile = Join-Path $env:RUNNER_TEMP "media-smoke.out"
+          $errFile = Join-Path $env:RUNNER_TEMP "media-smoke.err"
+          $proc = Start-Process -FilePath (Resolve-Path $exe).Path -Wait -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+          $lines = @()
+          if (Test-Path $outFile) { $lines += Get-Content $outFile }
+          if (Test-Path $errFile) { $lines += Get-Content $errFile }
+          Write-Host ($lines -join "`n")
+          if ($proc.ExitCode -ne 0) {
+            Write-Error "Built media smoke exited with code $($proc.ExitCode)"
+            exit 1
+          }
+          if ($lines.Count -gt 0 -and -not (($lines -join "`n") -match "media-smoke-ok")) {
+            Write-Error "Built media smoke did not report media-smoke-ok"
+            exit 1
+          }
+          Write-Host "built-media-smoke-ok"
+
+      - name: Smoke launch built EXE
+        shell: pwsh
+        run: |
+          $exe = "src/dist/main.dist/haseela.exe"
+          if (-not (Test-Path $exe)) {
+            Write-Error "Built EXE not found for smoke launch"
+            exit 1
+          }
+          $appDataDir = Join-Path $env:APPDATA "Haseela"
+          $mediaDir = Join-Path $appDataDir "haseela_media"
+          if (Test-Path $mediaDir) {
+            Remove-Item -Path $mediaDir -Recurse -Force
+          }
+          $proc = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 8
+          $proc.Refresh()
+          if ($proc.HasExited) {
+            Write-Error "haseela.exe exited during smoke launch with code $($proc.ExitCode)"
+            exit 1
+          }
+          Stop-Process -Id $proc.Id -Force
+          if (-not (Test-Path $mediaDir)) {
+            Write-Error "haseela_media folder was not created on built app startup"
+            exit 1
+          }
+          Write-Host "smoke-launch-ok: process stayed alive for 8s and haseela_media exists"
+
+          # المفتاح لازم يكون مقروءًا فعليًا داخل التطبيق المبني، لا مجرد موجود في الملف.
+          $logPath = Join-Path $env:APPDATA "Haseela\logs\haseela.log"
+          if (-not (Test-Path $logPath)) {
+            Write-Error "App log not found after smoke launch: $logPath"
+            exit 1
+          }
+          $logLines = Get-Content -LiteralPath $logPath
+          $sourceLine = @($logLines | Where-Object { $_ -match "relay-key-source:" } | Select-Object -Last 1)
+          if ($sourceLine.Count -eq 0) {
+            Write-Error "Built app did not report a relay key source line"
+            exit 1
+          }
+          if ($sourceLine[0] -notmatch "relay-key-source:\s*(env|file|module)\s*$") {
+            Write-Error ("Built app cannot load the relay key. Log line: " + $sourceLine[0])
+            exit 1
+          }
+          Write-Host ("smoke-launch-key-ok: " + $sourceLine[0].Trim())
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+
+      - name: Compile installer with Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            Write-Error "ISCC.exe not found after chocolatey install"
+            exit 1
+          }
+          & $iscc src/haseela.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "src/installer/haseela-setup.exe")) {
+            Write-Error "installer was not produced"
+            exit 1
+          }
+
+      # بند وقائي: نثبّت المثبّت صامتًا على الـrunner ونتأكد أن الملفات وصلت
+      # وأن التطبيق يفتح. العيب اللي وصل للمستخدم (مجلد تثبيت فاضي +
+      # CreateProcess code 2) كان هيبان هنا بدل ما يوصل لجهاز حد.
+      - name: Silent install smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setup = (Resolve-Path "src/installer/haseela-setup.exe").Path
+          $log = Join-Path $env:RUNNER_TEMP "install.log"
+          $app = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
+
+          Write-Host "== installing $setup"
+          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=$log" -Wait -PassThru
+          Write-Host "installer exit code: $($p.ExitCode)"
+
+          if (Test-Path $log) {
+            Write-Host "== install log ($log)"
+            Get-Content $log | ForEach-Object { Write-Host $_ }
+          } else {
+            Write-Host "== install log missing: $log"
+          }
+
+          $exe = Join-Path $app "haseela.exe"
+          $files = @(Get-ChildItem $app -Recurse -File -ErrorAction SilentlyContinue)
+          Write-Host "== install dir: $app"
+          Write-Host "file count: $($files.Count)"
+          Write-Host "total bytes: $(($files | Measure-Object Length -Sum).Sum)"
+          $files | ForEach-Object { Write-Host ("  {0}  {1}" -f $_.Length, $_.FullName.Substring($app.Length)) }
+
+          if (-not (Test-Path $exe)) {
+            Write-Error "FAIL: $exe not found after silent install"
+            exit 1
+          }
+          if ($files.Count -lt 50) {
+            Write-Error "FAIL: only $($files.Count) files installed, expected a full bundle"
+            exit 1
+          }
+
+          Write-Host "== launching installed exe for 10s"
+          $appProc = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 10
+          if ($appProc.HasExited) {
+            Write-Error "FAIL: installed exe exited early with code $($appProc.ExitCode)"
+            exit 1
+          }
+          Stop-Process -Id $appProc.Id -Force
+          Write-Host "install-smoke-ok"
+
+      - name: Zip portable distribution folder
+        shell: pwsh
+        run: Compress-Archive -Path src/dist/main.dist/* -DestinationPath haseela-windows-portable.zip -Force
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: haseela-installer
+          path: src/installer/haseela-setup.exe
+          retention-days: 14
+
+      - name: Upload portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: haseela-portable
+          path: haseela-windows-portable.zip
+          retention-days: 14
+
+      # Build release notes from the SOURCE repo's actual commits (the public
+      # repo is only a build surface and holds no source). Notes are generated
+      # BEFORE the build (see "Generate release notes and changelog snapshot"
+      # above) so src/resources/changelog.json is packed into the app; this
+      # workflow only publishes the already-written notes.md.
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
+        run: |
+          $files = "src/installer/haseela-setup.exe", "haseela-windows-portable.zip"
+          $sums = foreach ($f in $files) { "{0}  {1}" -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path $f -Leaf) }
+          Set-Content -Path SHA256SUMS -Value $sums -Encoding ascii
+          $tag = if ($env:PUBLISH_TAG) { $env:PUBLISH_TAG } else { $env:GITHUB_REF_NAME }
+          # قابل لإعادة التشغيل: إن كان الإصدار موجوداً (أُنشئ من الواجهة مثلاً)
+          # تُرفع الملفات إليه بدل أن تفشل الخطوة.
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "Haseela $tag" --notes-file notes.md --latest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          gh release upload $tag `
+            "src/installer/haseela-setup.exe" `
+            "haseela-windows-portable.zip" `
+            "SHA256SUMS" `
+            --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
