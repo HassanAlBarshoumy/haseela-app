@@ -569,11 +569,20 @@ jobs:
           $sums = foreach ($f in $files) { "{0}  {1}" -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path $f -Leaf) }
           Set-Content -Path SHA256SUMS -Value $sums -Encoding ascii
           $tag = if ($env:PUBLISH_TAG) { $env:PUBLISH_TAG } else { $env:GITHUB_REF_NAME }
+          # الإصدار التجريبي يُعلَّم prerelease ولا يصير "latest" أبدًا، وإلا
+          # صار البيتا هو أحدث إصدار يراه كل المستخدمين. نفس منطق المستودع الخاص.
+          $prerelease = $false
+          if ($tag -match '(?i)(beta|rc|alpha)') { $prerelease = $true }
           # قابل لإعادة التشغيل: إن كان الإصدار موجوداً (أُنشئ من الواجهة مثلاً)
-          # تُرفع الملفات إليه بدل أن تفشل الخطوة.
+          # تُحدَّث بياناته وتُرفع الملفات إليه بدل أن تفشل الخطوة.
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --title "Haseela $tag" --notes-file notes.md --latest
+            $createArgs = @($tag, "--title", "Haseela $tag", "--notes-file", "notes.md")
+            if ($prerelease) { $createArgs += @("--prerelease", "--latest=false") } else { $createArgs += "--latest" }
+            gh release create @createArgs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release edit $tag --title "Haseela $tag" --prerelease=$prerelease
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           # بند ٣٠: اللقطة تُرفع كأصل مع بقية الملفات (القائمة تحت) حتى يقرأها
