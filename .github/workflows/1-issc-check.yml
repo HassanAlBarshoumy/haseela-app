@@ -1,0 +1,53 @@
+name: ISCC compile check
+
+# فحص سريع: يجمّع haseela.iss لوحده (من غير بناء Nuitka) عشان أي خطأ في
+# السكربت يبان في دقيقتين بدل ما يضيع 20 دقيقة في بناء كامل.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Private source ref to check (branch, tag or SHA)
+        required: true
+        default: release/2.4.0
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout private source
+        uses: actions/checkout@v4
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: ${{ inputs.ref }}
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+
+      - name: Stub the Nuitka output so [Files] has a source
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/main.dist/resources | Out-Null
+          Set-Content -Path dist/main.dist/haseela.exe -Value "stub" -Encoding ascii
+          Copy-Item resources/haseela.ico dist/main.dist/resources/haseela.ico
+          Get-ChildItem -Recurse dist | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
+
+      - name: Compile the .iss only
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { Write-Error "ISCC.exe not found"; exit 1 }
+          & $iscc haseela.iss
+          Write-Host "ISCC exit code: $LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $setup = "installer\haseela-setup.exe"
+          if (-not (Test-Path $setup)) { Write-Error "installer was not produced"; exit 1 }
+          Get-Item $setup | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
+          $vi = (Get-Item $setup).VersionInfo
+          Write-Host ("ProductVersion={0} FileVersion={1} Company={2} Product={3} Desc={4}" -f $vi.ProductVersion, $vi.FileVersion, $vi.CompanyName, $vi.ProductName, $vi.FileDescription)
+          Write-Host "iscc-ok"
