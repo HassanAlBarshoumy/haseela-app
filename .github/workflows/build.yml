@@ -75,9 +75,18 @@ jobs:
             exit 1
           }
 
+      - name: Set up Python 3.15
+        id: setup-python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: src/requirements.txt
+
       # بند ٣٥: بناء من شيفرة أقدم تحت تاج أحدث بينشر إصدارًا كاذبًا ويدخل
       # المستخدمين في حلقة تحديث. المصدر بيتعمل له checkout في src/، فالمقارنة
-      # على src/app_constants.py، والفحص على الوسوم والـpublish_tag صراحةً.
+      # على src/app_constants.py عبر src/tag_guard.py، والفحص على الوسوم
+      # والـpublish_tag صراحةً. الحارس بيقبل التاج التجريبي بنفس الرقم.
       - name: Verify the tag matches APP_VERSION
         shell: pwsh
         env:
@@ -86,27 +95,9 @@ jobs:
           $tag = ""
           if ($env:GITHUB_REF -like "refs/tags/v*") { $tag = $env:GITHUB_REF_NAME }
           if (-not $tag) { $tag = $env:PUBLISH_TAG }
-          if (-not $tag) {
-            Write-Host "no release tag for this run; skipping the version check"
-            exit 0
-          }
-          $tag = $tag.TrimStart("v")
-          $line = Select-String -Path "src/app_constants.py" -Pattern '^APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
-          if (-not $line) { Write-Error "APP_VERSION not found in src/app_constants.py"; exit 1 }
-          $app = $line.Matches[0].Groups[1].Value
-          if ($tag -ne $app) {
-            Write-Error "tag $tag does not match APP_VERSION $app"
-            exit 1
-          }
-          Write-Host "tag and APP_VERSION both $app"
-
-      - name: Set up Python 3.15
-        id: setup-python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.15"
-          cache: pip
-          cache-dependency-path: src/requirements.txt
+          if (-not (Test-Path "src/tag_guard.py")) { Write-Error "src/tag_guard.py not found in the checked-out source"; exit 1 }
+          python src/tag_guard.py "$tag" src/app_constants.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Install dependencies
         shell: pwsh
