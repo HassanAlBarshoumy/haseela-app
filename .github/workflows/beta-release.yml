@@ -43,6 +43,15 @@ jobs:
           ref: ${{ inputs.source_ref }}
           path: src
 
+      # الوسم اللي بيتنشر لازم يطابق الشيفرة اللي اتقرأت منها الملاحظات، وإلا
+      # ننشر بيتا برقم جديد لشيفرة قديمة. نفس الحارس المستخدم في بناء الـexe.
+      - name: Verify the tag matches APP_VERSION
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "src/tag_guard.py")) { Write-Error "src/tag_guard.py not found in the checked-out source"; exit 1 }
+          python src/tag_guard.py "${{ inputs.tag }}" src/app_constants.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - name: Assemble files and checksums
         shell: pwsh
         run: |
