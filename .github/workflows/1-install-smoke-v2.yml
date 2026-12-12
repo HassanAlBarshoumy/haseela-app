@@ -1,0 +1,145 @@
+name: Install smoke (diagnostic)
+
+# فحص تشخيصي: ينزّل مثبّتًا مبنيًا من تشغيل سابق، يثبّته صامتًا على ويندوز في
+# الوضعين (لمستخدم واحد / لجميع المستخدمين)، ويتأكد أن الملفات وصلت وأن
+# الاختصار في المكان الصحيح. لا يبني شيئًا ولا ينشر شيئًا.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run id that produced the haseela-installer artifact
+        required: true
+        default: "48847961333"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Download the installer artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download ${{ inputs.run_id }} --repo ${{ github.repository }} --name haseela-installer --dir art
+          if ($LASTEXITCODE -ne 0) { Write-Error "artifact download failed"; exit 1 }
+          Get-ChildItem -Path art -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
+
+      - name: Install for the current user only (no UAC)
+        shell: pwsh
+        run: |
+          $installer = (Resolve-Path "art\haseela-setup.exe").Path
+          $log = Join-Path (Get-Location) "install-currentuser.log"
+          $target = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
+          $desktop = [Environment]::GetFolderPath("Desktop")
+          if (Test-Path $target) { Remove-Item -Path $target -Recurse -Force -ErrorAction SilentlyContinue }
+
+          $proc = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$log"
+          )
+          Write-Host "installer exit code: $($proc.ExitCode)"
+          if (Test-Path $log) {
+            Write-Host "---- installer log (current user) ----"
+            Get-Content -LiteralPath $log | Write-Host
+            Write-Host "---- end installer log ----"
+          }
+
+          $exe = Join-Path $target "haseela.exe"
+          $files = @(Get-ChildItem -Path $target -Recurse -Force -ErrorAction SilentlyContinue)
+          Write-Host ("current-user install dir: {0} | files: {1}" -f $target, $files.Count)
+          if ($files.Count -eq 0) { Write-Error "current-user install directory is empty: $target"; exit 1 }
+          if (-not (Test-Path $exe)) {
+            $files | Select-Object -First 40 FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
+            Write-Error "haseela.exe missing from $target"
+            exit 1
+          }
+
+          $shortcut = Join-Path $desktop "حصيلة.lnk"
+          if (-not (Test-Path $shortcut)) { Write-Error "desktop shortcut missing: $shortcut"; exit 1 }
+          Write-Host "desktop shortcut ok: $shortcut"
+
+          $uninstallKeys = @(Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue |
+            Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -like "*حصيلة*" })
+          if ($uninstallKeys.Count -eq 0) { Write-Error "no per-user uninstall entry found"; exit 1 }
+          Write-Host "uninstall entry (HKCU): $($uninstallKeys[0].PSChildName)"
+
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $app = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 8
+          $app.Refresh()
+          if ($app.HasExited) { Write-Error "current-user install exited during smoke launch: $($app.ExitCode)"; exit 1 }
+          Stop-Process -Id $app.Id -Force
+          Write-Host ("current-user-ok: files={0}, shortcut and uninstall entry present, stayed alive 8s" -f $files.Count)
+
+      - name: Uninstall the current-user install
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
+          $unins = Join-Path $target "unins000.exe"
+          if (Test-Path $unins) {
+            $p = Start-Process -FilePath $unins -Wait -PassThru -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
+            Write-Host "uninstall exit code: $($p.ExitCode)"
+          }
+          if (Test-Path $target) { Write-Warning "install dir still present after uninstall: $target" } else { Write-Host "current-user uninstall removed the directory" }
+
+      - name: Install for all users (per machine)
+        shell: pwsh
+        run: |
+          $installer = (Resolve-Path "art\haseela-setup.exe").Path
+          $log = Join-Path (Get-Location) "install-allusers.log"
+          $target = Join-Path $env:ProgramFiles "Haseela"
+          $publicDesktop = [Environment]::GetFolderPath("CommonDesktopDirectory")
+          if (Test-Path $target) { Remove-Item -Path $target -Recurse -Force -ErrorAction SilentlyContinue }
+
+          $proc = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/ALLUSERS", "/LOG=$log"
+          )
+          Write-Host "installer exit code: $($proc.ExitCode)"
+          if (Test-Path $log) {
+            Write-Host "---- installer log (all users) ----"
+            Get-Content -LiteralPath $log | Write-Host
+            Write-Host "---- end installer log ----"
+          }
+
+          $exe = Join-Path $target "haseela.exe"
+          $files = @(Get-ChildItem -Path $target -Recurse -Force -ErrorAction SilentlyContinue)
+          Write-Host ("all-users install dir: {0} | files: {1}" -f $target, $files.Count)
+          if ($files.Count -eq 0) { Write-Error "all-users install directory is empty: $target"; exit 1 }
+          if (-not (Test-Path $exe)) {
+            $files | Select-Object -First 40 FullName, Length | Format-Table -AutoSize | Out-String | Write-Host
+            Write-Error "haseela.exe missing from $target"
+            exit 1
+          }
+
+          $shortcut = Join-Path $publicDesktop "حصيلة.lnk"
+          if (-not (Test-Path $shortcut)) { Write-Error "public desktop shortcut missing: $shortcut"; exit 1 }
+          Write-Host "public desktop shortcut ok: $shortcut"
+
+          $uninstallKeys = @(Get-ChildItem "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall", "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue |
+            Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -like "*حصيلة*" })
+          if ($uninstallKeys.Count -eq 0) { Write-Error "no per-machine uninstall entry found"; exit 1 }
+          Write-Host "uninstall entry (HKLM): $($uninstallKeys[0].PSChildName)"
+
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $app = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 8
+          $app.Refresh()
+          if ($app.HasExited) { Write-Error "all-users install exited during smoke launch: $($app.ExitCode)"; exit 1 }
+          Stop-Process -Id $app.Id -Force
+          Write-Host ("all-users-ok: files={0}, public shortcut and uninstall entry present, stayed alive 8s" -f $files.Count)
+
+      - name: Uninstall the all-users install
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:ProgramFiles "Haseela"
+          $unins = Join-Path $target "unins000.exe"
+          if (Test-Path $unins) {
+            $p = Start-Process -FilePath $unins -Wait -PassThru -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
+            Write-Host "uninstall exit code: $($p.ExitCode)"
+          }
+          if (Test-Path $target) { Write-Warning "install dir still present after uninstall: $target" } else { Write-Host "all-users uninstall removed the directory" }
+          Write-Host "install-smoke-ok"
