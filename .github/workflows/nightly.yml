@@ -1,0 +1,55 @@
+name: بناء ليلي
+
+# بناء ليلي بلا نشر: يشغّل بناء الـexe نفسه المستخدم في الإصدارات، وينزّل
+# الأرتيفاكت ويحتفظ بيه ١٤ يومًا، ويفشل بصوت عالي لو أي خطوة كسرت.
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: nightly-build
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Trigger the real build workflow (no publish)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run build.yml --repo ${{ github.repository }} --ref main -f ref=main
+          if ($LASTEXITCODE -ne 0) { Write-Error "could not start build.yml"; exit 1 }
+          Start-Sleep -Seconds 10
+          $run = gh run list --repo ${{ github.repository }} --workflow build.yml --limit 1 --json databaseId,status,createdAt | ConvertFrom-Json
+          if (-not $run) { Write-Error "no build run found after dispatch"; exit 1 }
+          $id = $run[0].databaseId
+          Write-Host "watching run $id"
+          gh run watch $id --repo ${{ github.repository }} --exit-status
+          if ($LASTEXITCODE -ne 0) { Write-Error "nightly build failed (run $id)"; exit 1 }
+          "run_id=$id" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Keep the artifacts
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download $env:run_id --repo ${{ github.repository }} --name haseela-installer --dir out
+          gh run download $env:run_id --repo ${{ github.repository }} --name haseela-portable --dir out
+          if (-not (Test-Path "out/haseela-setup.exe")) { Write-Error "installer artifact missing"; exit 1 }
+          if (-not (Test-Path "out/haseela-windows-portable.zip")) { Write-Error "portable artifact missing"; exit 1 }
+          Get-ChildItem out | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
+
+      - name: Upload the nightly artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-${{ github.run_id }}
+          path: out/*
+          retention-days: 14
