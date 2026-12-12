@@ -35,6 +35,29 @@ jobs:
           gh run download ${{ inputs.run_id }} --repo ${{ github.repository }} --name haseela-portable --dir art-portable
           if ($LASTEXITCODE -ne 0) { Write-Error "portable artifact download failed"; exit 1 }
 
+      # هوية المخرجات: البناء بيسجّل وسمه في build_tag.txt جوه أرتيفاكت المثبت.
+      # لو مش مطابق للوسم اللي بننشره، يبقى بننشر بيتا برقم جديد لشيفرة قديمة.
+      - name: Verify the artifacts were built for this tag
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          $marker = "art-installer/build_tag.txt"
+          if (-not (Test-Path $marker)) {
+            Write-Warning "this build run has no build_tag.txt (built before the identity change); skipping the artifact identity check"
+            exit 0
+          }
+          $built = (Get-Content $marker -Raw -Encoding utf8).Trim()
+          if ([string]::IsNullOrWhiteSpace($built)) {
+            Write-Warning "this build run recorded an empty build tag; skipping the artifact identity check"
+            exit 0
+          }
+          if ($built -ne $env:TAG) {
+            Write-Error "these artifacts were built for $built, not $env:TAG"
+            exit 1
+          }
+          Write-Host "artifacts were built for $($env:TAG)"
+
       - name: Checkout the private source for the release notes
         uses: actions/checkout@v4
         with:
