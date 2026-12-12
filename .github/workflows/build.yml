@@ -315,6 +315,30 @@ jobs:
       # (it treats them as code), so the screen-reader helper DLLs that
       # UniversalSpeechEngine loads at runtime are copied in explicitly.
       # The same rule strips executables, hence HaseelaActivate.exe too.
+      # المرافق الموزَّع لازم يكون مبنيًا من activation/activator.c لا من ملف
+      # متعقَّب قديم: النسخة القديمة منه كانت بتطبع رسالة إنجليزية عن قفل
+      # السجل. البناء بيفشل لو الملف الناتج مش موجود، أو أقدم من مصدره، أو
+      # بصمته مش مطابقة.
+      - name: Build the activation companion from source
+        shell: pwsh
+        run: |
+          $src = "src/activation/activator.c"
+          $out = "src/bin/HaseelaActivate.exe"
+          if (-not (Test-Path $src)) { Write-Error "activator source missing: $src"; exit 1 }
+          if (Test-Path $out) { Remove-Item $out -Force }
+          powershell -ExecutionPolicy Bypass -File src/build_activator.ps1
+          if ($LASTEXITCODE -ne 0) { Write-Error "src/build_activator.ps1 failed"; exit 1 }
+          if (-not (Test-Path $out)) { Write-Error "activation companion was not produced at $out"; exit 1 }
+          if ((Get-Item $out).LastWriteTimeUtc -lt (Get-Item $src).LastWriteTimeUtc) {
+            Write-Error "activation companion is older than its source"
+            exit 1
+          }
+          $stamp = "src/bin/HaseelaActivate.build.txt"
+          $expected = (Get-FileHash -Algorithm SHA256 $src).Hash.ToLower()
+          $actual = (Get-Content $stamp | Select-String '^source_sha256=').Line -replace '^source_sha256=', ''
+          if ($actual -ne $expected) { Write-Error "activation build stamp does not match its source"; exit 1 }
+          Write-Host "activation companion rebuilt from source ($((Get-Item $out).Length) bytes)"
+
       - name: Copy native helpers
         shell: pwsh
         run: |
