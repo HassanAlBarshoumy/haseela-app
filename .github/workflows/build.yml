@@ -315,6 +315,13 @@ jobs:
       # (it treats them as code), so the screen-reader helper DLLs that
       # UniversalSpeechEngine loads at runtime are copied in explicitly.
       # The same rule strips executables, hence HaseelaActivate.exe too.
+      # cl.exe على PATH قبل تجميع المرافق: السكربت بيستخدمه مباشرة لو موجود،
+      # وبيرجع لـvswhere/vcvarsall لو مش موجود.
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       # المرافق الموزَّع لازم يكون مبنيًا من activation/activator.c لا من ملف
       # متعقَّب قديم: النسخة القديمة منه كانت بتطبع رسالة إنجليزية عن قفل
       # السجل. البناء بيفشل لو الملف الناتج مش موجود، أو أقدم من مصدره، أو
@@ -634,3 +641,83 @@ jobs:
             "src/resources/changelog.json" `
             --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # اختبار تثبيت فعلي بعد البناء: يثبّت المثبّت الصامت، يتأكد من الملفات ومفتاح
+  # إلغاء التثبيت والاختصار والمرافق وتسجيله، يشغّل التطبيق ويتأكد إنه فتح،
+  # وبعدها يلغي التثبيت ويتأكد من التنظيف. أي خطوة فاشلة تفشل التشغيل كله.
+  install-test:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download the built installer
+        uses: actions/download-artifact@v4
+        with:
+          name: haseela-installer
+          path: art
+
+      - name: Install silently for the current user
+        shell: pwsh
+        run: |
+          $installer = (Resolve-Path "art/haseela-setup.exe").Path
+          $log = Join-Path (Get-Location) "install.log"
+          $proc = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$log"
+          )
+          if (Test-Path $log) { Get-Content $log | Write-Host }
+          if ($proc.ExitCode -ne 0) { Write-Error "installer exit code $($proc.ExitCode)"; exit 1 }
+
+      - name: Check files, uninstall key, shortcut, and the activator
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
+          if (-not (Test-Path (Join-Path $app "haseela.exe"))) { Write-Error "haseela.exe missing"; exit 1 }
+          $required = @("bin\HaseelaActivate.exe", "resources\haseela.ico", "unins000.exe")
+          foreach ($rel in $required) {
+            if (-not (Test-Path (Join-Path $app $rel))) { Write-Error "missing after install: $rel"; exit 1 }
+          }
+          $uninstall = @(
+            "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*"
+          )
+          $found = Get-ItemProperty $uninstall -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like "*حصيلة*" -or $_.DisplayName -like "*Haseela*" }
+          if (-not $found) { Write-Error "no uninstall registry entry"; exit 1 }
+          Write-Host "uninstall entry: $($found.DisplayName) $($found.DisplayVersion)"
+          $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "حصيلة.lnk"
+          if (-not (Test-Path $shortcut)) { Write-Error "start-menu shortcut missing"; exit 1 }
+
+      - name: Launch the app and confirm it is running
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
+          $exe = Join-Path $app "haseela.exe"
+          $proc = Start-Process -FilePath $exe -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 2
+            $live = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+            if ($live -and $live.MainWindowHandle -ne 0) { $ok = $true; break }
+          }
+          if (-not $ok) { Write-Error "the app did not open a window within 120s"; exit 1 }
+          Write-Host "app window opened"
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+
+      - name: Uninstall and check the cleanup
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
+          $unins = Join-Path $app "unins000.exe"
+          $proc = Start-Process -FilePath $unins -Wait -PassThru -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
+          if ($proc.ExitCode -ne 0) { Write-Error "uninstaller exit code $($proc.ExitCode)"; exit 1 }
+          Start-Sleep -Seconds 3
+          if (Test-Path (Join-Path $app "haseela.exe")) { Write-Error "app files left behind"; exit 1 }
+          $left = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like "*حصيلة*" -or $_.DisplayName -like "*Haseela*" }
+          if ($left) { Write-Error "uninstall registry entry left behind"; exit 1 }
+          if (Get-ItemProperty "HKCU:\Software\Haseela" -ErrorAction SilentlyContinue) {
+            Write-Error "activator registry key left behind"; exit 1
+          }
+          $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "حصيلة.lnk"
+          if (Test-Path $shortcut) { Write-Error "shortcut left behind"; exit 1 }
+          Write-Host "uninstall cleaned up"
