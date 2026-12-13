@@ -123,7 +123,9 @@ jobs:
             '> قناة البيتا مغلقة افتراضيًا، والفحص العادي يرى الإصدارات المستقرة فقط.',
             ''
           ) -join "`n"
-          $notes = Get-Content src/docs/releases/v2.4.0.md -Raw -Encoding utf8
+          $notesPath = "src/docs/releases/${{ inputs.tag }}.md"
+          if (-not (Test-Path -LiteralPath $notesPath)) { Write-Error "missing release notes: $notesPath"; exit 1 }
+          $notes = Get-Content -LiteralPath $notesPath -Raw -Encoding utf8
           Set-Content -Path beta-notes.md -Value ($header + "`n" + $notes) -Encoding utf8
           Write-Host "notes bytes: $((Get-Item beta-notes.md).Length)"
 
