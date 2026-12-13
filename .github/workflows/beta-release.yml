@@ -111,38 +111,47 @@ jobs:
             gh release create $env:TAG --repo ${{ github.repository }} --title "Haseela $env:TAG" --notes-file beta-notes.md --prerelease --latest=false
             if ($LASTEXITCODE -ne 0) { Write-Error "release create failed"; exit 1 }
           }
-          # لقطة سجل التغييرات لازم تتولّد بعد إنشاء الإصدار: قبل الإنشاء الإصدار
-          # الجديد مش موجود في رد الـAPI، فتطلع اللقطة ناقصة مدخل الإصدار ده.
-          # الفشل هنا ما بيفشلش النشر: بيتسجل تحذير ويكمّل.
-          try {
-            $headers = @{
-              "Accept" = "application/vnd.github+json"
-              "User-Agent" = "Haseela-Beta"
-            }
-            if (-not [string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
-              $headers["Authorization"] = "Bearer $env:GH_TOKEN"
-            }
-            $resp = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/releases?per_page=100" -Headers $headers
-            $json = $resp | ConvertTo-Json -Depth 8
-            [System.IO.File]::WriteAllText((Join-Path (Get-Location) "out/changelog.json"), $json, [System.Text.UTF8Encoding]::new($false))
-            Write-Host "changelog.json generated from the releases API after the release existed"
-          } catch {
-            Write-Warning "changelog.json was not produced: $_"
+          # The release list can lag behind the single-release endpoint and
+          # its order is not guaranteed to match publication order.
+          $headers = @{
+            "Accept" = "application/vnd.github+json"
+            "User-Agent" = "Haseela-Beta"
+            "Authorization" = "Bearer $env:GH_TOKEN"
           }
-          if (Test-Path "out/changelog.json") {
-            Write-Host "changelog bytes: $((Get-Item out/changelog.json).Length)"
-          } else {
-            Write-Warning "changelog.json is missing; the release will go out without it"
+          $baseUri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases"
+          $tagPath = [uri]::EscapeDataString($env:TAG)
+          $current = $null
+          for ($i = 0; $i -lt 5; $i++) {
+            try {
+              $candidate = Invoke-RestMethod -Uri "$baseUri/tags/$tagPath" -Headers $headers -ErrorAction Stop
+              if ($candidate.tag_name -ceq $env:TAG -and -not $candidate.draft -and $candidate.published_at) {
+                $current = $candidate
+                break
+              }
+            } catch {
+              if ([int]$_.Exception.Response.StatusCode -ne 404) { throw }
+            }
+            if ($i -lt 4) { Start-Sleep -Seconds 2 }
           }
-          # changelog.json بينضم للقائمة لو اتحمّل، بلا --clobber مخصوص:
-          # --clobber على القائمة كلها بيعيد الرفع على إصدار موجود زي ما كان.
+          if ($null -eq $current) { throw "Published release $env:TAG is not visible; changelog was not uploaded." }
+
+          $history = Invoke-RestMethod -Uri "${baseUri}?per_page=100" -Headers $headers -ErrorAction Stop
+          $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+          $entries = @($current) + @($history)
+          $ordered = @(
+            $entries | Where-Object { $_.tag_name -and $seen.Add([string]$_.tag_name) } |
+              Sort-Object -Property @{ Expression = { if ($_.published_at) { [DateTimeOffset]$_.published_at } else { [DateTimeOffset]::MinValue } }; Descending = $true },
+                                    @{ Expression = { [long]$_.id }; Descending = $true }
+          )
+          $json = ConvertTo-Json -InputObject $ordered -Depth 12
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "out/changelog.json"), $json, [System.Text.UTF8Encoding]::new($false))
+          Write-Host "changelog.json generated: $($ordered.Count) entries including $env:TAG"
           $assets = @(
             "out/haseela-setup.exe",
             "out/haseela-windows-portable.zip",
-            "out/SHA256SUMS"
+            "out/SHA256SUMS",
+            "out/changelog.json"
           )
-          if (Test-Path "out/changelog.json") { $assets += "out/changelog.json" }
-          else { Write-Warning "uploading without changelog.json" }
           gh release upload $env:TAG --repo ${{ github.repository }} @assets --clobber
           if ($LASTEXITCODE -ne 0) { Write-Error "release upload failed"; exit 1 }
           gh release view $env:TAG --repo ${{ github.repository }} --json tagName,isPrerelease,isDraft,assets | Out-String | Write-Host
