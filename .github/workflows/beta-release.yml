@@ -100,6 +100,7 @@ jobs:
           Set-Content -Path beta-notes.md -Value ($header + "`n" + $notes) -Encoding utf8
           Write-Host "notes bytes: $((Get-Item beta-notes.md).Length)"
 
+      # Keep changelog ordering and deduplication in sync with generate-notes.ps1 used by build.yml.
       - name: Create the pre-release and upload the files
         shell: pwsh
         env:
@@ -111,6 +112,15 @@ jobs:
             gh release create $env:TAG --repo ${{ github.repository }} --title "Haseela $env:TAG" --notes-file beta-notes.md --prerelease --latest=false
             if ($LASTEXITCODE -ne 0) { Write-Error "release create failed"; exit 1 }
           }
+          # Keep downloads available even if the changelog cannot be refreshed.
+          $downloads = @(
+            "out/haseela-setup.exe",
+            "out/haseela-windows-portable.zip",
+            "out/SHA256SUMS"
+          )
+          gh release upload $env:TAG --repo ${{ github.repository }} @downloads --clobber
+          if ($LASTEXITCODE -ne 0) { throw "release download assets upload failed" }
+
           # The release list can lag behind the single-release endpoint and
           # its order is not guaranteed to match publication order.
           $headers = @{
@@ -118,24 +128,32 @@ jobs:
             "User-Agent" = "Haseela-Beta"
             "Authorization" = "Bearer $env:GH_TOKEN"
           }
+          function Get-ReleaseJson([string]$Uri, [string]$ExpectedTag = "") {
+            $backoff = @(2, 4, 8, 16)
+            for ($i = 0; $i -le $backoff.Count; $i++) {
+              try {
+                $result = Invoke-RestMethod -Uri $Uri -Headers $headers -TimeoutSec 20 -ErrorAction Stop
+                if (-not $ExpectedTag -or ($result.tag_name -ceq $ExpectedTag -and -not $result.draft -and $result.published_at)) {
+                  return ,$result
+                }
+                $reason = "Published release $ExpectedTag is not visible yet"
+              } catch {
+                $response = $_.Exception.Response
+                $status = if ($null -ne $response) { [int]$response.StatusCode } else { 0 }
+                $waitingForTag = $ExpectedTag -and $status -eq 404
+                $transient = $status -in @(0, 408, 429, 500, 502, 503, 504)
+                if (-not ($waitingForTag -or $transient) -or $i -eq $backoff.Count) { throw }
+                $reason = "Temporary GitHub API error (HTTP status $status)"
+              }
+              if ($i -eq $backoff.Count) { throw $reason }
+              Write-Host "$reason; retrying in $($backoff[$i])s"
+              Start-Sleep -Seconds $backoff[$i]
+            }
+          }
           $baseUri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases"
           $tagPath = [uri]::EscapeDataString($env:TAG)
-          $current = $null
-          for ($i = 0; $i -lt 5; $i++) {
-            try {
-              $candidate = Invoke-RestMethod -Uri "$baseUri/tags/$tagPath" -Headers $headers -ErrorAction Stop
-              if ($candidate.tag_name -ceq $env:TAG -and -not $candidate.draft -and $candidate.published_at) {
-                $current = $candidate
-                break
-              }
-            } catch {
-              if ([int]$_.Exception.Response.StatusCode -ne 404) { throw }
-            }
-            if ($i -lt 4) { Start-Sleep -Seconds 2 }
-          }
-          if ($null -eq $current) { throw "Published release $env:TAG is not visible; changelog was not uploaded." }
-
-          $history = Invoke-RestMethod -Uri "${baseUri}?per_page=100" -Headers $headers -ErrorAction Stop
+          $current = Get-ReleaseJson "$baseUri/tags/$tagPath" $env:TAG
+          $history = Get-ReleaseJson "${baseUri}?per_page=100"
           $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
           $entries = @($current) + @($history)
           $ordered = @(
@@ -146,13 +164,7 @@ jobs:
           $json = ConvertTo-Json -InputObject $ordered -Depth 12
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) "out/changelog.json"), $json, [System.Text.UTF8Encoding]::new($false))
           Write-Host "changelog.json generated: $($ordered.Count) entries including $env:TAG"
-          $assets = @(
-            "out/haseela-setup.exe",
-            "out/haseela-windows-portable.zip",
-            "out/SHA256SUMS",
-            "out/changelog.json"
-          )
-          gh release upload $env:TAG --repo ${{ github.repository }} @assets --clobber
-          if ($LASTEXITCODE -ne 0) { Write-Error "release upload failed"; exit 1 }
+          gh release upload $env:TAG --repo ${{ github.repository }} "out/changelog.json" --clobber
+          if ($LASTEXITCODE -ne 0) { throw "changelog asset upload failed" }
           gh release view $env:TAG --repo ${{ github.repository }} --json tagName,isPrerelease,isDraft,assets | Out-String | Write-Host
           Write-Host "beta-release-ok"
