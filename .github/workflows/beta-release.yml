@@ -88,35 +88,6 @@ jobs:
           }
           Set-Content -Path out/SHA256SUMS -Value $sums -Encoding ascii
           Get-Content out/SHA256SUMS | Write-Host
-          # لقطة سجل التغييرات اللي التطبيق بيدوّر عليها كأصل إصدار باسم
-          # changelog.json. الأولوية للنسخة الموجودة في المصدر، ولو مش موجودة
-          # بنولّد نفس اللقطة اللي build.yml بيولّدها (قائمة الإصدارات من الAPI).
-          # الفشل هنا ما بيفشلش النشر: بيتسجل تحذير ويكمّل.
-          if (Test-Path "src/resources/changelog.json") {
-            Copy-Item "src/resources/changelog.json" out/changelog.json -Force
-            Write-Host "changelog.json copied from the source"
-          } else {
-            try {
-              $headers = @{
-                "Accept" = "application/vnd.github+json"
-                "User-Agent" = "Haseela-Beta"
-              }
-              if (-not [string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
-                $headers["Authorization"] = "Bearer $env:GH_TOKEN"
-              }
-              $resp = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/releases?per_page=100" -Headers $headers
-              $json = $resp | ConvertTo-Json -Depth 8
-              [System.IO.File]::WriteAllText((Join-Path (Get-Location) "out/changelog.json"), $json, [System.Text.UTF8Encoding]::new($false))
-              Write-Host "changelog.json generated from the releases API"
-            } catch {
-              Write-Warning "changelog.json was not produced: $_"
-            }
-          }
-          if (Test-Path "out/changelog.json") {
-            Write-Host "changelog bytes: $((Get-Item out/changelog.json).Length)"
-          } else {
-            Write-Warning "changelog.json is missing; the release will go out without it"
-          }
           $header = @(
             '> **إصدار تجريبي (بيتا) - ' + '${{ inputs.tag }}' + '**',
             '> نسخة للتجربة قبل الإصدار النهائي. البرنامج لا يعرض الإصدارات التجريبية تلقائيًا:',
@@ -139,6 +110,29 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             gh release create $env:TAG --repo ${{ github.repository }} --title "Haseela $env:TAG" --notes-file beta-notes.md --prerelease --latest=false
             if ($LASTEXITCODE -ne 0) { Write-Error "release create failed"; exit 1 }
+          }
+          # لقطة سجل التغييرات لازم تتولّد بعد إنشاء الإصدار: قبل الإنشاء الإصدار
+          # الجديد مش موجود في رد الـAPI، فتطلع اللقطة ناقصة مدخل الإصدار ده.
+          # الفشل هنا ما بيفشلش النشر: بيتسجل تحذير ويكمّل.
+          try {
+            $headers = @{
+              "Accept" = "application/vnd.github+json"
+              "User-Agent" = "Haseela-Beta"
+            }
+            if (-not [string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
+              $headers["Authorization"] = "Bearer $env:GH_TOKEN"
+            }
+            $resp = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/releases?per_page=100" -Headers $headers
+            $json = $resp | ConvertTo-Json -Depth 8
+            [System.IO.File]::WriteAllText((Join-Path (Get-Location) "out/changelog.json"), $json, [System.Text.UTF8Encoding]::new($false))
+            Write-Host "changelog.json generated from the releases API after the release existed"
+          } catch {
+            Write-Warning "changelog.json was not produced: $_"
+          }
+          if (Test-Path "out/changelog.json") {
+            Write-Host "changelog bytes: $((Get-Item out/changelog.json).Length)"
+          } else {
+            Write-Warning "changelog.json is missing; the release will go out without it"
           }
           # changelog.json بينضم للقائمة لو اتحمّل، بلا --clobber مخصوص:
           # --clobber على القائمة كلها بيعيد الرفع على إصدار موجود زي ما كان.
