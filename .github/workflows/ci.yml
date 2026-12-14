@@ -24,7 +24,9 @@ concurrency:
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    env:
+      HASEELA_WIN_E2E: "1"
     steps:
       - name: Check out harness repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -58,15 +60,46 @@ jobs:
       # paths, source lines or tracebacks.
       - name: Run tests (output withheld)
         shell: pwsh
-        env:
-          PROBE_TESTS: "tests/test_backup_integrity_fixes.py tests/test_export_html_atomic.py tests/test_single_announcement_channel.py tests/test_today_review_count_range.py"
         working-directory: src
         run: |
           $report = Join-Path $env:RUNNER_TEMP 'report.xml'
           $codeFile = Join-Path $env:RUNNER_TEMP 'pytest-exit.txt'
-          python -m pytest -q --tb=no ($env:PROBE_TESTS -split ' ') --show-capture=no -p no:cacheprovider -o junit_family=xunit2 --junitxml="$report" 2>&1 | Out-Null
+          python -m pytest -q --tb=no --show-capture=no -p no:cacheprovider -o junit_family=xunit2 --junitxml="$report" 2>&1 | Out-Null
           $LASTEXITCODE | Out-File -FilePath $codeFile -Encoding ascii
           Write-Host "test run finished"
+
+      # خطوة مستقلة لاختبارات مسار التفعيل الحقيقي: لازم تتشغّل ما تتخطّاش.
+      - name: Windows activation tests (must not be skipped)
+        if: always()
+        shell: pwsh
+        working-directory: src
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'e2e.xml'
+          python -m pytest tests/test_toast_activation_windows_e2e.py -q -rs -p no:cacheprovider -o junit_family=xunit2 --junitxml="$report"
+          $code = $LASTEXITCODE
+          $check = @'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse(sys.argv[1]).getroot()
+          suites = [root] if root.tag == "testsuite" else list(root)
+          cases = [case for suite in suites for case in suite.iter("testcase")]
+          skipped = [case for case in cases if case.find("skipped") is not None]
+          failed = [case for case in cases if case.find("failure") is not None or case.find("error") is not None]
+          print(f"e2e: collected={len(cases)} passed={len(cases) - len(skipped) - len(failed)} skipped={len(skipped)} failed={len(failed)}")
+          for case in skipped:
+              print(f"SKIPPED {case.get('name', '')}")
+          if skipped or failed or len(cases) != 9:
+              print("RESULT: FAIL (activation tests did not all run and pass)")
+              sys.exit(1)
+          print("RESULT: PASS")
+          '@
+          Set-Content -Path check_e2e.py -Value $check -Encoding utf8
+          python check_e2e.py "$report"
+          $checkCode = $LASTEXITCODE
+          Remove-Item check_e2e.py -Force
+          if ($checkCode -ne 0) { exit 1 }
+          if ($code -ne 0) { exit 1 }
 
       - name: Summarise (counts and names of failing tests)
         if: always()
