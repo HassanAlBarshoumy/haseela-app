@@ -38,7 +38,7 @@ jobs:
         with:
           repository: HassanAlBarshoumy/haseela
           token: ${{ secrets.CI_PAT }}
-          ref: ${{ inputs.ref || github.ref_name }}
+          ref: test/speech-channel-constants
           path: src
           fetch-depth: 1
           persist-credentials: false
@@ -54,6 +54,53 @@ jobs:
           python -m pip install --upgrade pip --quiet
           python -m pip install --quiet -r src/requirements-dev.txt
           python -m pip install --quiet requests edge-tts
+
+      - name: Prove the checked-out source SHA
+        shell: pwsh
+        run: |
+          Write-Host "src HEAD = $(git -C src rev-parse HEAD)"
+          Write-Host "src subject = $(git -C src log -1 --pretty=%s)"
+
+      - name: Speech channel constants (per-test proof)
+        if: always()
+        shell: pwsh
+        working-directory: src
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP 'speech.xml'
+          python -m pytest tests/test_speech_channel_constants.py -v -rs -p no:cacheprovider -o junit_family=xunit2 --junitxml="$report"
+          $code = $LASTEXITCODE
+          $check = @'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse(sys.argv[1]).getroot()
+          suites = [root] if root.tag == "testsuite" else list(root)
+          cases = [case for suite in suites for case in suite.iter("testcase")]
+          wanted = {"test_two_rapid_requests_never_overlap", "test_a_new_request_clears_the_long_utterance"}
+          seen = {}
+          for case in cases:
+              name = case.get("name", "")
+              state = "passed"
+              if case.find("skipped") is not None:
+                  state = "skipped"
+              elif case.find("failure") is not None or case.find("error") is not None:
+                  state = "failed"
+              print(f"speech: {name} = {state}")
+              seen[name] = state
+          missing = sorted(wanted - set(seen))
+          bad = {name: seen.get(name) for name in sorted(wanted) if seen.get(name) != "passed"}
+          print(f"speech: total={len(cases)} missing={missing} bad={bad}")
+          if missing or bad:
+              print("RESULT: FAIL (the two Windows-only speech tests did not run and pass)")
+              sys.exit(1)
+          print("RESULT: PASS")
+          '@
+          Set-Content -Path check_speech.py -Value $check -Encoding utf8
+          python check_speech.py "$report"
+          $checkCode = $LASTEXITCODE
+          Remove-Item check_speech.py -Force
+          if ($checkCode -ne 0) { exit 1 }
+          if ($code -ne 0) { exit 1 }
 
       # Every byte of pytest output goes to a temporary report that dies with
       # the runner. Only pass/fail counts are printed: never test names, file
