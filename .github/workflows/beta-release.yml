@@ -86,7 +86,9 @@ jobs:
           $sums = foreach ($f in "haseela-setup.exe", "haseela-windows-portable.zip") {
             "{0}  {1}" -f (Get-FileHash (Join-Path out $f) -Algorithm SHA256).Hash.ToLower(), $f
           }
-          Set-Content -Path out/SHA256SUMS -Value $sums -Encoding ascii
+          # LF line endings so "sha256sum -c" works on Linux and WSL; Set-Content writes CRLF.
+          $sumsText = ($sums -join "`n") + "`n"
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "out/SHA256SUMS"), $sumsText, [System.Text.UTF8Encoding]::new($false))
           Get-Content out/SHA256SUMS | Write-Host
           $header = @(
             '> **إصدار تجريبي (بيتا) - ' + '${{ inputs.tag }}' + '**',
