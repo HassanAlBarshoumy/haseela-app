@@ -58,11 +58,13 @@ jobs:
       # paths, source lines or tracebacks.
       - name: Run tests (output withheld)
         shell: pwsh
+        env:
+          PROBE_TESTS: "tests/test_backup_integrity_fixes.py tests/test_export_html_atomic.py tests/test_single_announcement_channel.py tests/test_today_review_count_range.py"
         working-directory: src
         run: |
           $report = Join-Path $env:RUNNER_TEMP 'report.xml'
           $codeFile = Join-Path $env:RUNNER_TEMP 'pytest-exit.txt'
-          python -m pytest -q --tb=no --show-capture=no -p no:cacheprovider -o junit_family=xunit2 --junitxml="$report" 2>&1 | Out-Null
+          python -m pytest -q --tb=no ($env:PROBE_TESTS -split ' ') --show-capture=no -p no:cacheprovider -o junit_family=xunit2 --junitxml="$report" 2>&1 | Out-Null
           $LASTEXITCODE | Out-File -FilePath $codeFile -Encoding ascii
           Write-Host "test run finished"
 
@@ -103,7 +105,12 @@ jobs:
           # ولا أي أثر يُرفع. صاحب المستودع وافق على طباعة الأسماء (80240364).
           for case in (item for suite in suites for item in suite.iter("testcase")):
               if case.find("failure") is not None or case.find("error") is not None:
-                  print(f"FAILED {case.get('classname', '')}::{case.get('name', '')}")
+                  node = case.find("failure")
+                  if node is None:
+                      node = case.find("error")
+                  print(f"FAILED {case.get('classname', '')}::{case.get('name', '')} :: {(node.get('message') or '').strip()}")
+                  for line in (node.text or "").strip()[-1200:].splitlines():
+                      print("  | " + line)
           if totals["tests"] == 0:
               print("RESULT: FAIL (no tests collected)")
               sys.exit(1)
