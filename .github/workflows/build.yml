@@ -711,15 +711,14 @@ jobs:
           $clsid = [string]$item.ExtendedProperty("System.AppUserModel.ToastActivatorCLSID")
           Write-Host "shortcut AUMID=[$aumid] CLSID=[$clsid]"
           if ([string]::IsNullOrWhiteSpace($aumid)) { Write-Error "shortcut has no AUMID property"; exit 1 }
-          if ([string]::IsNullOrWhiteSpace($clsid)) { Write-Error "shortcut has no toast activator CLSID property"; exit 1 }
           if ($aumid -ne "Haseela") { Write-Error "shortcut AUMID is '$aumid' not 'Haseela'"; exit 1 }
-          if ($clsid.Trim("{", "}") -ne "CF4BBDA2-E567-4F4B-AE03-3AAFA73E80A8") { Write-Error "shortcut toast CLSID is '$clsid'"; exit 1 }
+          # التفعيل من الإشعار بقى على AUMID مباشرة. أي CLSID على الاختصار يعني
+          # رجوع المسار القديم (مرافق منفصل)، والفحص لازم يسقط لو ظهر تاني.
+          if (-not [string]::IsNullOrWhiteSpace($clsid)) { Write-Error "shortcut must not carry a toast activator CLSID, found '$clsid'"; exit 1 }
+          # نفس الحارس للتسجيل القديم: وجوده معناه إن مسار المرافق رجع.
           $ls = "HKCU:\Software\Classes\CLSID\{CF4BBDA2-E567-4F4B-AE03-3AAFA73E80A8}\LocalServer32"
-          if (-not (Test-Path $ls)) { Write-Error "LocalServer32 key missing"; exit 1 }
-          $target = [string](Get-ItemProperty -Path $ls).'(default)'
-          Write-Host "LocalServer32=[$target]"
-          $exe = $target -replace '"', ''
-          if (-not (Test-Path $exe)) { Write-Error "LocalServer32 points at a missing file: $exe"; exit 1 }
+          if (Test-Path $ls) { Write-Error "stale LocalServer32 registration is back: $ls"; exit 1 }
+          Write-Host "shortcut identity ok: AUMID=[$aumid], no toast CLSID, no LocalServer32"
 
       - name: Launch the app and confirm it is running
         shell: pwsh
