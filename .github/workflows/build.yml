@@ -66,6 +66,31 @@ jobs:
           if (-not (Test-Path $notes)) { Write-Error "missing release notes for ${{ inputs.build_tag }}: $notes"; exit 1 }
           Write-Host "release notes found: $notes"
 
+      # المثبّت بيعرض نص خام، فالرخصة بتتولّد من LICENSE.md بنص عادي بلا Markdown،
+      # من نفس الملف اللي «حول» بيقرأ منه. والكتابة بترميز UTF-8 مع BOM لأن
+      # Inno بيقرأ ملف الرخصة كده؛ بدونه يظهر العربي مشوّهًا في صفحة الرخصة.
+      - name: Generate the plain-text license for the installer
+        shell: pwsh
+        run: |
+          $src = "src/LICENSE.md"
+          $out = "src/LICENSE.txt"
+          if (-not (Test-Path $src)) { Write-Error "missing license source: $src"; exit 1 }
+          $text = foreach ($line in (Get-Content -Path $src -Encoding UTF8)) {
+            $l = $line.Trim()
+            if ($l -eq "") { continue }
+            $l = $l -replace '^#{1,6}\s*', ''
+            $l = $l -replace '\[([^\]]+)\]\([^)]+\)', '$1'
+            $l = $l -replace '[*_`]', ''
+            $l.Trim()
+          }
+          $joined = ($text -join "`r`n").Trim()
+          if ([string]::IsNullOrWhiteSpace($joined)) { Write-Error "license text is empty after conversion"; exit 1 }
+          Set-Content -Path $out -Value $joined -Encoding utf8BOM
+          if (-not (Test-Path $out)) { Write-Error "license text was not written: $out"; exit 1 }
+          $info = Get-Item $out
+          if ($info.Length -lt 200) { Write-Error "license text looks empty: $($info.Length) bytes"; exit 1 }
+          Write-Host "license text written: $out ($($info.Length) bytes)"
+
       - name: Generate release notes and changelog snapshot
         shell: pwsh
         env:
