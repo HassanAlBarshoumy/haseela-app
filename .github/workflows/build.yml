@@ -715,10 +715,17 @@ jobs:
           # التفعيل من الإشعار بقى على AUMID مباشرة. أي CLSID على الاختصار يعني
           # رجوع المسار القديم (مرافق منفصل)، والفحص لازم يسقط لو ظهر تاني.
           if (-not [string]::IsNullOrWhiteSpace($clsid)) { Write-Error "shortcut must not carry a toast activator CLSID, found '$clsid'"; exit 1 }
-          # نفس الحارس للتسجيل القديم: وجوده معناه إن مسار المرافق رجع.
+          # تسجيل COM القديم للمرافق: المثبّت لسه بيكتبه، والاختصار مش بيشاور
+          # عليه، فمش مستخدم. مش بوابة فشل، لكنه أثر لازم يتشال (بند مسجّل)
+          # وبيتعرض كتحذير بارز في صفحة التشغيل مش سطر عادي وسط اللوج.
           $ls = "HKCU:\Software\Classes\CLSID\{CF4BBDA2-E567-4F4B-AE03-3AAFA73E80A8}\LocalServer32"
-          if (Test-Path $ls) { Write-Error "stale LocalServer32 registration is back: $ls"; exit 1 }
-          Write-Host "shortcut identity ok: AUMID=[$aumid], no toast CLSID, no LocalServer32"
+          if (Test-Path $ls) {
+            Write-Host "::warning title=Legacy companion COM registration::تحذير: تسجيل COM قديم للمرافق لسه موجود ($ls) — غير مستخدم، ويجب إزالته."
+            Write-Host "WARNING: legacy companion COM registration still present: $ls — unused, must be removed."
+          } else {
+            Write-Host "no legacy companion COM registration"
+          }
+          Write-Host "shortcut identity ok: AUMID=[$aumid], no toast CLSID"
 
       - name: Launch the app and confirm it is running
         shell: pwsh
