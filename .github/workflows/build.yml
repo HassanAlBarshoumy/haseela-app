@@ -56,6 +56,16 @@ jobs:
       # feeds the publish step, and src/resources/changelog.json is packed into
       # the app (Nuitka --include-data-dir=resources) so the in-app changelog
       # window works offline and already knows the release being built.
+      # الملاحظات لازم تكون موجودة قبل التوليد: البناء كان بيولّد سجل التغييرات
+      # بلا نص لو ملف الملاحظات لسه ما اتعملش، فتطلع النسخة بسجل إصدار أقدم.
+      - name: Require the release notes file for this build
+        if: inputs.build_tag != ''
+        shell: pwsh
+        run: |
+          $notes = "src/docs/releases/${{ inputs.build_tag }}.md"
+          if (-not (Test-Path $notes)) { Write-Error "missing release notes for ${{ inputs.build_tag }}: $notes"; exit 1 }
+          Write-Host "release notes found: $notes"
+
       - name: Generate release notes and changelog snapshot
         shell: pwsh
         env:
