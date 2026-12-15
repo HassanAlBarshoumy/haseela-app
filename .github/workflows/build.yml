@@ -717,6 +717,16 @@ jobs:
           # بيتا ١٧ شالته والإشعار ما فتحش، فالخاصية دي شرط إلزامي مش أثر قديم.
           if ([string]::IsNullOrWhiteSpace($clsid)) { Write-Error "shortcut has no toast activator CLSID property"; exit 1 }
           if ($clsid.Trim("{", "}") -ne "CF4BBDA2-E567-4F4B-AE03-3AAFA73E80A8") { Write-Error "shortcut toast CLSID is '$clsid'"; exit 1 }
+          # الربط اللي ويندوز بيقرأه وقت الضغط: CustomActivator تحت مفتاح
+          # AppUserModelId هو اللي بيقول له أي CLSID ينادي. من غيره الإشعار
+          # بيظهر والضغط بيضيع. بيتا ١٩ بتكتبه من التطبيق ومن المثبّت،
+          # والفحص هنا بوابة تحقق إنه اتكتب فعلًا بعد التثبيت.
+          $aumidKey = "HKCU:\Software\Classes\AppUserModelId\Haseela"
+          if (-not (Test-Path $aumidKey)) { Write-Error "AUMID registration key missing: $aumidKey"; exit 1 }
+          $custom = [string](Get-ItemProperty -Path $aumidKey -Name CustomActivator -ErrorAction SilentlyContinue).CustomActivator
+          Write-Host "AUMID CustomActivator=[$custom]"
+          if ([string]::IsNullOrWhiteSpace($custom)) { Write-Error "CustomActivator is missing under $aumidKey"; exit 1 }
+          if ($custom.Trim("{", "}") -ne "CF4BBDA2-E567-4F4B-AE03-3AAFA73E80A8") { Write-Error "CustomActivator is '$custom' not the companion CLSID"; exit 1 }
           # تسجيل COM القديم للمرافق: المثبّت لسه بيكتبه، والاختصار مش بيشاور
           # عليه، فمش مستخدم. مش بوابة فشل، لكنه أثر لازم يتشال (بند مسجّل)
           # وبيتعرض كتحذير بارز في صفحة التشغيل مش سطر عادي وسط اللوج.
@@ -727,7 +737,7 @@ jobs:
           } else {
             Write-Host "no legacy companion COM registration"
           }
-          Write-Host "shortcut identity ok: AUMID=[$aumid], no toast CLSID"
+          Write-Host "shortcut identity ok: AUMID=[$aumid], toast CLSID=[$clsid], CustomActivator=[$custom]"
 
       - name: Launch the app and confirm it is running
         shell: pwsh
