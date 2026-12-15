@@ -712,9 +712,11 @@ jobs:
           Write-Host "shortcut AUMID=[$aumid] CLSID=[$clsid]"
           if ([string]::IsNullOrWhiteSpace($aumid)) { Write-Error "shortcut has no AUMID property"; exit 1 }
           if ($aumid -ne "Haseela") { Write-Error "shortcut AUMID is '$aumid' not 'Haseela'"; exit 1 }
-          # التفعيل من الإشعار بقى على AUMID مباشرة. أي CLSID على الاختصار يعني
-          # رجوع المسار القديم (مرافق منفصل)، والفحص لازم يسقط لو ظهر تاني.
-          if (-not [string]::IsNullOrWhiteSpace($clsid)) { Write-Error "shortcut must not carry a toast activator CLSID, found '$clsid'"; exit 1 }
+          # تفعيل الإشعار في تطبيق Win32 غير محزّم بيتطلب CLSID على الاختصار
+          # (توثيق مايكروسوفت: ToastGeneric Foreground «Not supported» بدونه).
+          # بيتا ١٧ شالته والإشعار ما فتحش، فالخاصية دي شرط إلزامي مش أثر قديم.
+          if ([string]::IsNullOrWhiteSpace($clsid)) { Write-Error "shortcut has no toast activator CLSID property"; exit 1 }
+          if ($clsid.Trim("{", "}") -ne "CF4BBDA2-E567-4F4B-AE03-3AAFA73E80A8") { Write-Error "shortcut toast CLSID is '$clsid'"; exit 1 }
           # تسجيل COM القديم للمرافق: المثبّت لسه بيكتبه، والاختصار مش بيشاور
           # عليه، فمش مستخدم. مش بوابة فشل، لكنه أثر لازم يتشال (بند مسجّل)
           # وبيتعرض كتحذير بارز في صفحة التشغيل مش سطر عادي وسط اللوج.
