@@ -113,6 +113,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             gh release create $env:TAG --repo ${{ github.repository }} --title "Haseela $env:TAG" --notes-file beta-notes.md --prerelease --latest=false
             if ($LASTEXITCODE -ne 0) { Write-Error "release create failed"; exit 1 }
+          } else {
+            # إعادة النشر على وسم موجود كانت بتستبدل الأصول وتترك نص الإصدار
+            # القديم، فبيتا تطلع بملاحظات من مصدر أقدم. النص بيتحدّث هنا كذلك.
+            gh release edit $env:TAG --repo ${{ github.repository }} --title "Haseela $env:TAG" --notes-file beta-notes.md --prerelease --latest=false
+            if ($LASTEXITCODE -ne 0) { Write-Error "release body update failed"; exit 1 }
           }
           # Keep downloads available even if the changelog cannot be refreshed.
           $downloads = @(
