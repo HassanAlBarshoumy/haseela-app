@@ -357,6 +357,18 @@ jobs:
         with:
           arch: x64
 
+      # عقد المرافق قبل التجميع الطويل: تستات الهارنس بتجمّع activator.c بـcl
+      # على توقيعات Win32 الحقيقية وتشغّله. من غير الخطوة دي أي خطأ في توقيع
+      # نداء (زي RegDeleteValueW بثلاثة معاملات) بيظهر متأخر أو ما بيظهرش.
+      # التستات دي بس: ٣٨ تست، حوالي ثانية، وبلا تبعيات Qt.
+      - name: Check the companion C contract
+        shell: pwsh
+        working-directory: src
+        run: |
+          python -m pip install pytest --quiet
+          python -m pytest -q tests/test_activator_install_scope.py tests/test_activator_review_round4.py tests/test_activator_app_identity.py
+          if ($LASTEXITCODE -ne 0) { Write-Error "companion C contract tests failed"; exit 1 }
+
       # المرافق الموزَّع لازم يكون مبنيًا من activation/activator.c لا من ملف
       # متعقَّب قديم: النسخة القديمة منه كانت بتطبع رسالة إنجليزية عن قفل
       # السجل. البناء بيفشل لو الملف الناتج مش موجود، أو أقدم من مصدره، أو
