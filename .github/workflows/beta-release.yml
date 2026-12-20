@@ -65,7 +65,10 @@ jobs:
           # skipped or renamed.
           $jobs = gh api "repos/$repo/actions/runs/$env:RUN_ID/jobs?per_page=100" --paginate --jq '.jobs[] | "\(.name)\t\(.conclusion)"'
           if ($LASTEXITCODE -ne 0) { Write-Error "cannot list the jobs of run $env:RUN_ID"; exit 1 }
-          $suite = @($jobs | Where-Object { $_ -match '^suite / shard' })
+          # Every job of the reusable suite (shards and the summary) must be
+          # green. The summary is the job that actually decides pass/fail; the
+          # shards record counts and check the baseline.
+          $suite = @($jobs | Where-Object { $_ -match '^suite / ' })
           if ($suite.Count -lt 1) {
             Write-Error "run $env:RUN_ID has no suite job; there is no test result behind these artifacts"
             exit 1

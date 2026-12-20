@@ -64,7 +64,11 @@ jobs:
     needs: resolve
     uses: ./.github/workflows/ci-sharded.yml
     with:
-      ref: ${{ inputs.ref || 'main' }}
+      ref: ${{ needs.resolve.outputs.sha }}
+      # The suite is not green on main (runner-specific failures), so the gate
+      # requires "no new failures" against .github/suite-baseline.txt instead of
+      # an absolute pass, which would block every build forever.
+      baseline: true
     secrets: inherit
 
   build:

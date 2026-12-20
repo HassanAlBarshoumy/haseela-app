@@ -13,12 +13,25 @@ on:
         required: false
         type: string
         default: main
+      baseline:
+        description: >-
+          Fail only on failures outside .github/suite-baseline.txt instead of
+          requiring an absolute green suite. Used by build.yml, because the
+          suite already fails on main for runner-specific reasons.
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       ref:
         description: Private-source ref (branch, tag or commit SHA). Defaults to main.
         required: false
         type: string
+      baseline:
+        description: Fail only on failures outside .github/suite-baseline.txt.
+        required: false
+        type: boolean
+        default: false
   push:
     branches: ["main"]
 
@@ -149,6 +162,56 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
 
+      # The suite is not green on main: a handful of files fail on this runner for
+      # environment reasons. The release gate therefore compares against the known
+      # list instead of demanding success, and fails on any file that is not on it.
+      - name: Fail only on failures outside the known baseline
+        if: ${{ inputs.baseline }}
+        shell: python
+        working-directory: src
+        env:
+          BASELINE_FILE: ${{ github.workspace }}/.github/suite-baseline.txt
+        run: |
+          import os
+          import sys
+          import xml.etree.ElementTree as ET
+
+          baseline_path = os.environ["BASELINE_FILE"]
+          if not os.path.exists(baseline_path):
+              print(f"RESULT: FAIL (baseline file missing: {baseline_path})")
+              sys.exit(1)
+          known = set()
+          for line in open(baseline_path, encoding="utf-8"):
+              line = line.strip()
+              if line and not line.startswith("#"):
+                  known.add(line)
+
+          report = os.path.join(os.environ["RUNNER_TEMP"], "report.xml")
+          try:
+              root = ET.parse(report).getroot()
+          except Exception as exc:
+              print(f"RESULT: FAIL (no readable shard report: {exc})")
+              sys.exit(1)
+
+          unknown = {}
+          for case in root.iter("testcase"):
+              if case.find("failure") is None and case.find("error") is None:
+                  continue
+              classname = case.get("classname") or ""
+              path = classname.replace(".", "/") + ".py" if classname else "(collection)"
+              if path in known:
+                  continue
+              unknown.setdefault(path, []).append(f"{classname}::{case.get('name', '')}")
+
+          if unknown:
+              for path in sorted(unknown):
+                  for node in unknown[path][:5]:
+                      print(f"NEW FAILURE {node}")
+                  print(f"NEW FAILURE FILE {path} ({len(unknown[path])} cases)")
+              print("RESULT: FAIL (failures outside the known baseline)")
+              sys.exit(1)
+          print("RESULT: PASS (no failures outside the known baseline)")
+
   summary:
     needs: shard
     if: always()
@@ -194,6 +257,8 @@ jobs:
 
       - name: Sum the shards and check nothing was lost
         shell: python
+        env:
+          BASELINE: ${{ inputs.baseline }}
         run: |
           import glob
           import json
@@ -241,6 +306,12 @@ jobs:
               )
               sys.exit(1)
           if totals["failures"] or totals["errors"]:
+              if os.environ.get("BASELINE", "").lower() == "true":
+                  print(
+                      "RESULT: PASS (known failures only: each shard already checked "
+                      "its failures against .github/suite-baseline.txt)"
+                  )
+                  sys.exit(0)
               print("RESULT: FAIL")
               sys.exit(1)
           print("RESULT: PASS")

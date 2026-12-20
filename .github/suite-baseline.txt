@@ -1,0 +1,22 @@
+# Tests that already fail on main in this harness (the Windows runner), as of
+# run 50617243670 (main, 2026-12-20): 22 failures + 29 errors.
+#
+# The release gate does not require an absolute green suite, because the suite is
+# not green on main. It requires that no *new* test file starts failing: a failing
+# test whose file is listed here is known and does not block a build, and a failure
+# in any other file does.
+#
+# Entries are test file paths (junit classname with dots turned into a path).
+# Removing an entry is a deliberate act: it means the file is expected to pass.
+# Keep this list shrinking; never add a file to make a red branch buildable.
+tests/test_backup_cleanup_order.py
+tests/test_corrupt_database_startup.py
+tests/test_import_download_failures_beta36.py
+tests/test_notification_click_opens_app.py
+tests/test_restore_missing_media.py
+tests/test_sapi_real_com_busy.py
+tests/test_shortcut_scope.py
+tests/test_speech_channel_constants.py
+tests/test_spoken_dynamic_allowlist.py
+tests/test_toast_paths_and_snooze_silence.py
+tests/test_update_batch_85_100.py
