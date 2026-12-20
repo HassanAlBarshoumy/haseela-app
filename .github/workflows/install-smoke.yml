@@ -1,3 +1,4 @@
+
 name: Install smoke (diagnostic)
 
 # فحص تشخيصي: ينزّل مثبّتًا مبنيًا من تشغيل سابق، يثبّته صامتًا على ويندوز في
@@ -81,6 +82,105 @@ jobs:
           if ($app.HasExited) { Write-Error "current-user install exited during smoke launch: $($app.ExitCode)"; exit 1 }
           Stop-Process -Id $app.Id -Force
           Write-Host ("current-user-ok: items={0}, shortcut and uninstall entry present, stayed alive 8s" -f $files.Count)
+
+      - name: Set up Python for the bundle smoke
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+
+      # محرّك القراءة المحلي لا يأتي مع المثبّت: يُنزَّل بعد موافقة المستخدم.
+      # نسجّل حالته صراحةً حتى يُقرأ الفحص على أنه «غائب» أو «حاضر» لا على أنه نجاح مبهم.
+      - name: Record whether the OCR engine is present
+        shell: pwsh
+        run: |
+          $engine = Join-Path $env:APPDATA "Haseela\oneocr"
+          if (Test-Path $engine) {
+            $items = @(Get-ChildItem -Path $engine -Recurse -File -ErrorAction SilentlyContinue)
+            $bytes = ($items | Measure-Object -Property Length -Sum).Sum
+            Write-Host ("ocr-engine: present | files={0} | bytes={1}" -f $items.Count, $bytes)
+          } else {
+            Write-Host "ocr-engine: absent | a fresh install downloads it only after the user agrees"
+          }
+
+      # الحزمة الناقصة هي ما أوقف الإصدار سابقاً: pymupdf كانت تُجمَّع فيفشل MSVC،
+      # ثم تُنسخ كملفات بيانات فيأتي المجلد بلا __init__.py. هنا نفتح PDF اصطناعياً
+      # بمحرك pymupdf الموجود داخل التثبيت نفسه، لا من بيئة الـrunner.
+      # الصفحة الأولى نص عربي، والثانية صورة بلا طبقة نص، وترتيبهما هو ما يُفحص.
+      - name: PyMuPDF bundle smoke on the installed app
+        shell: python
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          import json
+          import os
+          import sys
+          import traceback
+
+          sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+          install = os.path.join(os.environ["LOCALAPPDATA"], "Programs", "Haseela")
+          pkg = os.path.join(install, "pymupdf")
+          report = {"install_dir": install, "package_dir_present": os.path.isdir(pkg)}
+          if not report["package_dir_present"]:
+              print("bundle-pymupdf: FAIL pymupdf folder missing from the install")
+              sys.exit(1)
+          native = [n for n in os.listdir(pkg) if n.endswith(".pyd") or n.endswith(".dll")]
+          report["native_files"] = len(native)
+          report["has_init"] = os.path.isfile(os.path.join(pkg, "__init__.py"))
+          sys.path.append(install)
+          try:
+              import pymupdf
+          except Exception:
+              print("bundle-pymupdf: FAIL the installed bundle cannot import pymupdf")
+              traceback.print_exc()
+              sys.exit(1)
+          report["version"] = getattr(pymupdf, "__version__", "?")
+          report["module_file"] = pymupdf.__file__
+
+          font = r"C:\Windows\Fonts\arial.ttf"
+          text = "نص عربي تجريبي لفحص الحزمة"
+          tmp = os.environ["RUNNER_TEMP"]
+
+          scan_source = pymupdf.open()
+          source_page = scan_source.new_page()
+          source_page.insert_font(fontname="ar", fontfile=font)
+          source_page.insert_text((40, 90), "صفحة ممسوحة", fontname="ar", fontsize=24)
+          png = os.path.join(tmp, "scan-page.png")
+          source_page.get_pixmap(dpi=120).save(png)
+          scan_source.close()
+
+          book = pymupdf.open()
+          first = book.new_page()
+          first.insert_font(fontname="ar", fontfile=font)
+          first.insert_text((72, 120), text, fontname="ar", fontsize=16)
+          second = book.new_page()
+          second.insert_image(second.rect, filename=png)
+          pdf = os.path.join(tmp, "smoke-book.pdf")
+          book.save(pdf)
+          book.close()
+
+          check = pymupdf.open(pdf)
+          report["page_count"] = check.page_count
+          first_text = check[0].get_text().strip()
+          second_text = check[1].get_text().strip()
+          report["page1_chars"] = len(first_text)
+          report["page2_chars"] = len(second_text)
+          report["page1_has_probe_text"] = text in first_text
+          cover = 0.0
+          for info in check[1].get_images(full=True):
+              for rect in check[1].get_image_rects(info[0]):
+                  cover = max(cover, (rect.width * rect.height) / (check[1].rect.width * check[1].rect.height))
+          report["page2_image_cover"] = round(cover, 3)
+          check.close()
+
+          ok = (
+              report["page_count"] == 2
+              and report["page1_has_probe_text"]
+              and report["page2_chars"] == 0
+              and report["page2_image_cover"] >= 0.30
+          )
+          print("bundle-pymupdf: " + json.dumps(report, ensure_ascii=False))
+          print("bundle-pymupdf: " + ("PASS" if ok else "FAIL"))
+          sys.exit(0 if ok else 1)
 
       - name: Uninstall the current-user install
         shell: pwsh
@@ -176,3 +276,4 @@ jobs:
           Start-Sleep -Seconds 3
           if (Test-Path $target) { Write-Warning "install dir still present after uninstall: $target" } else { Write-Host "all-users uninstall removed the directory" }
           Write-Host "install-smoke-ok"
+
