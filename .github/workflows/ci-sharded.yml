@@ -194,20 +194,29 @@ jobs:
               sys.exit(1)
 
           unknown = {}
+          def is_known(classname, name):
+              key = f"{classname}::{name}"
+              for entry in known:
+                  # Parameters are stripped in the baseline on purpose: a new
+                  # parameter of a test that already fails here is the same known
+                  # breakage. Any other node id is a new failure.
+                  if key == entry or key.startswith(entry + "["):
+                      return True
+              return False
+
           for case in root.iter("testcase"):
               if case.find("failure") is None and case.find("error") is None:
                   continue
               classname = case.get("classname") or ""
-              path = classname.replace(".", "/") + ".py" if classname else "(collection)"
-              if path in known:
+              name = case.get("name") or ""
+              if is_known(classname, name):
                   continue
-              unknown.setdefault(path, []).append(f"{classname}::{case.get('name', '')}")
+              unknown.setdefault(f"{classname}::{name}", 0)
+              unknown[f"{classname}::{name}"] += 1
 
           if unknown:
-              for path in sorted(unknown):
-                  for node in unknown[path][:5]:
-                      print(f"NEW FAILURE {node}")
-                  print(f"NEW FAILURE FILE {path} ({len(unknown[path])} cases)")
+              for node in sorted(unknown):
+                  print(f"NEW FAILURE {node}")
               print("RESULT: FAIL (failures outside the known baseline)")
               sys.exit(1)
           print("RESULT: PASS (no failures outside the known baseline)")
