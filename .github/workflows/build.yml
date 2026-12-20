@@ -147,7 +147,7 @@ jobs:
       - name: Record the build tag
         shell: pwsh
         env:
-          BUILD_TAG: ${{ inputs.build_tag }}
+          BUILD_TAG: ${{ inputs.build_tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || '' }}
         run: |
           New-Item -ItemType Directory -Force src/resources | Out-Null
           if ([string]::IsNullOrWhiteSpace($env:BUILD_TAG)) {
@@ -888,5 +888,4 @@ jobs:
           $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "حصيلة.lnk"
           if (Test-Path $shortcut) { Write-Error "shortcut left behind"; exit 1 }
           Write-Host "uninstall cleaned up"
-
 
