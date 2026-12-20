@@ -240,13 +240,31 @@ jobs:
             nuitka-${{ runner.os }}-py${{ steps.setup-python.outputs.python-version || '3.15' }}-nk${{ steps.nuitka-version.outputs.version }}-
             nuitka-${{ runner.os }}-
 
+      # Nuitka's clang backend compiles very large generated C files with far
+      # less memory than MSVC's cl. A 2.1-million-line module (PyMuPDF's MuPDF)
+      # exhausted the MSVC heap with C1002; clang is the fallback that fits.
+      # windows-latest ships LLVM, but verify it and install if missing so the
+      # build never falls back to cl silently.
+      - name: Ensure LLVM clang is available for Nuitka
+        shell: pwsh
+        run: |
+          $clang = Get-Command clang -ErrorAction SilentlyContinue
+          if (-not $clang) {
+            Write-Host 'clang not found; installing LLVM'
+            choco install llvm -y --no-progress
+            $env:Path = "C:\Program Files\LLVM\bin;$env:Path"
+            $clang = Get-Command clang -ErrorAction SilentlyContinue
+          }
+          if (-not $clang) { Write-Error 'clang is required for the Nuitka build but was not found'; exit 1 }
+          clang --version
+
       - name: Build standalone EXE with Nuitka
         working-directory: src
         shell: pwsh
         run: |
           python -m nuitka `
             --standalone `
-            --low-memory `
+            --clang `
             --windows-disable-console `
             --assume-yes-for-downloads `
             --enable-plugin=pyside6 `
@@ -845,4 +863,5 @@ jobs:
           $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "حصيلة.lnk"
           if (Test-Path $shortcut) { Write-Error "shortcut left behind"; exit 1 }
           Write-Host "uninstall cleaned up"
+
 
