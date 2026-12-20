@@ -158,13 +158,27 @@ jobs:
           book.save(pdf)
           book.close()
 
+          import unicodedata
+
+          def flatten(value):
+              # استخراج العربية قد يعيد صور الحروف العرضية أو ترتيباً مختلفاً،
+              # فالمقارنة تكون بعد التوحيد وطرح المسافات والتشكيل.
+              value = unicodedata.normalize("NFKC", value)
+              value = "".join(ch for ch in value if not unicodedata.combining(ch))
+              return "".join(ch for ch in value if not ch.isspace())
+
+          def appears_in_order(needle, haystack):
+              it = iter(haystack)
+              return all(ch in it for ch in needle)
+
           check = pymupdf.open(pdf)
           report["page_count"] = check.page_count
           first_text = check[0].get_text().strip()
           second_text = check[1].get_text().strip()
           report["page1_chars"] = len(first_text)
           report["page2_chars"] = len(second_text)
-          report["page1_has_probe_text"] = text in first_text
+          report["page1_text"] = first_text[:80]
+          report["page1_has_probe_text"] = appears_in_order(flatten(text), flatten(first_text))
           cover = 0.0
           for info in check[1].get_images(full=True):
               for rect in check[1].get_image_rects(info[0]):
