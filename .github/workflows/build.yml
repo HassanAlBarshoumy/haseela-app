@@ -246,6 +246,7 @@ jobs:
         run: |
           python -m nuitka `
             --standalone `
+            --low-memory `
             --windows-disable-console `
             --assume-yes-for-downloads `
             --enable-plugin=pyside6 `
@@ -844,3 +845,4 @@ jobs:
           $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "حصيلة.lnk"
           if (Test-Path $shortcut) { Write-Error "shortcut left behind"; exit 1 }
           Write-Host "uninstall cleaned up"
+
