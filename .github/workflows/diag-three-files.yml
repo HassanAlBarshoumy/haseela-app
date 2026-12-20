@@ -1,0 +1,92 @@
+name: diag three files
+
+# تشغيل تشخيصي مؤقت: ثلاثة ملفات اختبار فقط على ويندوز، ومخرجاته اسم التست
+# ونوع الاستثناء وأول سطر من رسالة التأكيد. لا تتبّع ولا سطور كود، لأن هذا
+# المستودع عام. يُحذف بعد جمع النتيجة.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Private-source ref (branch, tag or commit SHA)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diag-three-${{ inputs.ref }}
+  cancel-in-progress: true
+
+jobs:
+  diag:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out harness repository
+        uses: actions/checkout@v4
+
+      - name: Check out private source
+        uses: actions/checkout@v4
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: ${{ inputs.ref }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: src/requirements-dev.txt
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip --quiet
+          python -m pip install --quiet -r src/requirements-dev.txt
+          python -m pip install --quiet requests edge-tts
+
+      - name: Run the three files quietly
+        shell: pwsh
+        working-directory: src
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $xml = Join-Path $env:RUNNER_TEMP "diag.xml"
+          python -m pytest -q --tb=no -p no:cacheprovider -o junit_family=xunit2 --junitxml="$xml" `
+            tests/test_corrupt_database_startup.py `
+            tests/test_shortcut_scope.py `
+            tests/test_speech_channel_constants.py *> (Join-Path $env:RUNNER_TEMP "diag.out")
+          Write-Host "pytest finished with exit $LASTEXITCODE"
+          exit 0
+
+      - name: Print failures only
+        shell: python
+        run: |
+          import os
+          import xml.etree.ElementTree as ET
+
+          path = os.path.join(os.environ["RUNNER_TEMP"], "diag.xml")
+          if not os.path.exists(path):
+              print("no junit report was produced")
+              raise SystemExit(0)
+          root = ET.parse(path).getroot()
+          rows = []
+          total = 0
+          for case in root.iter("testcase"):
+              total += 1
+              for tag in ("failure", "error"):
+                  node = case.find(tag)
+                  if node is None:
+                      continue
+                  message = (node.get("message") or "").strip().splitlines()
+                  first = message[0] if message else ""
+                  kind = first.split(":")[0].strip() if ":" in first else tag
+                  rows.append((case.get("classname", ""), case.get("name", ""), kind, first[:220]))
+          print("collected: {} | failures: {}".format(total, len(rows)))
+          for cls, name, kind, first in rows:
+              print("RESULT|{}|{}|{}|{}".format(cls, name, kind, first))
