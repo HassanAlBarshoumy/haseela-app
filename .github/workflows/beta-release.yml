@@ -44,8 +44,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.run_id }}
+          TAG: ${{ inputs.tag }}
         run: |
-          $json = gh api "repos/${{ github.repository }}/actions/runs/$env:RUN_ID"
+          $repo = "${{ github.repository }}"
+          $json = gh api "repos/$repo/actions/runs/$env:RUN_ID"
           if ($LASTEXITCODE -ne 0) { Write-Error "cannot read build run $env:RUN_ID"; exit 1 }
           $run = $json | ConvertFrom-Json
           if ($run.status -ne "completed") {
@@ -53,10 +55,43 @@ jobs:
             exit 1
           }
           if ($run.conclusion -ne "success") {
-            Write-Error "build run $env:RUN_ID concluded '$($run.conclusion)'; the suite did not pass for this source, so there is nothing safe to publish"
+            Write-Error "build run $env:RUN_ID concluded '$($run.conclusion)'; refusing to publish"
             exit 1
           }
-          Write-Host "build run $env:RUN_ID completed successfully, suite included"
+
+          # The run conclusion is not enough on its own: this step proves the
+          # suite actually ran in this run and every shard passed, rather than
+          # trusting a green build job in a workflow where the gate could be
+          # skipped or renamed.
+          $jobs = gh api "repos/$repo/actions/runs/$env:RUN_ID/jobs?per_page=100" --paginate --jq '.jobs[] | "\(.name)\t\(.conclusion)"'
+          if ($LASTEXITCODE -ne 0) { Write-Error "cannot list the jobs of run $env:RUN_ID"; exit 1 }
+          $suite = @($jobs | Where-Object { $_ -match '^suite / shard' })
+          if ($suite.Count -lt 1) {
+            Write-Error "run $env:RUN_ID has no suite job; there is no test result behind these artifacts"
+            exit 1
+          }
+          $failed = @($suite | Where-Object { $_ -notmatch "`tsuccess$" })
+          if ($failed.Count -gt 0) {
+            Write-Error "run $env:RUN_ID has suite shards that did not pass: $($failed -join '; ')"
+            exit 1
+          }
+          Write-Host "run $env:RUN_ID: $($suite.Count) suite shards, all successful"
+
+          # One run per tag: an older run's artifacts must not be re-uploaded
+          # under the same tag with --clobber after a newer build exists.
+          $jq = '.workflow_runs[] | select((.inputs.build_tag // "") == "' + $env:TAG + '" or (.inputs.publish_tag // "") == "' + $env:TAG + '") | .id'
+          $ids = gh api "repos/$repo/actions/workflows/build.yml/runs?per_page=100" --paginate --jq $jq
+          if ($LASTEXITCODE -ne 0) { Write-Error "cannot list build runs for $env:TAG"; exit 1 }
+          $newest = ($ids | ForEach-Object { [long]$_ } | Measure-Object -Maximum).Maximum
+          if (-not $newest) {
+            Write-Error "no build run records the tag $env:TAG; refusing to publish from an unidentified run"
+            exit 1
+          }
+          if ([long]$env:RUN_ID -ne [long]$newest) {
+            Write-Error "run $newest is the newest build for $env:TAG; refusing to publish the older run $env:RUN_ID"
+            exit 1
+          }
+          Write-Host "run $env:RUN_ID is the newest build for $env:TAG"
 
       # هوية المخرجات: البناء بيسجّل وسمه في build_tag.txt جوه أرتيفاكت المثبت.
       # لو مش مطابق للوسم اللي بننشره، يبقى بننشر بيتا برقم جديد لشيفرة قديمة.

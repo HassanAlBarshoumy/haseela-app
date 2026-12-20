@@ -12,16 +12,17 @@ on:
       publish_tag:
         description: >-
           Optional release tag to publish the built installer under.
-          Leave empty to skip publishing (only tag pushes publish).
+          Leave empty to skip publishing.
         required: false
         type: string
       build_tag:
         description: "Release tag this build will be published under, e.g. v2.4.0-beta.6. Written into resources/build_tag.txt so the app reports its own beta identity."
         required: false
         default: ""
-  push:
-    tags:
-      - "v*"
+  # A tag push used to build and publish here as well. It ran on whatever the
+  # tag pointed at while the suite and the build both took `inputs.ref || 'main'`
+  # — so the tagged commit was never built, and the tag was only a label. The
+  # only build entry point is now a dispatch, and every build pins one SHA.
 
 permissions:
   contents: write
@@ -31,18 +32,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The suite and the build must look at the same commit. Resolving the ref once
+  # here and passing the SHA to both closes the race where main moves during the
+  # 10-20 minute suite and the build compiles code nobody tested.
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - name: Resolve the private source commit once
+        id: sha
+        env:
+          GH_TOKEN: ${{ secrets.CI_PAT }}
+          REF: ${{ inputs.ref || 'main' }}
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/HassanAlBarshoumy/haseela/commits/$REF" --jq .sha)
+          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "could not resolve '$REF' to a commit (got '$sha')" >&2
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "resolved $REF -> $sha"
+
   # Gate: the same suite the harness runs, on the same checked-out source, as a
   # required job. A red suite means the build job never starts, so no artifact
   # can exist for a commit that did not pass. This closes the hole where a
   # publish took artifacts from a run that only ran three contract test files.
   suite:
+    needs: resolve
     uses: ./.github/workflows/ci-sharded.yml
     with:
       ref: ${{ inputs.ref || 'main' }}
     secrets: inherit
 
   build:
-    needs: suite
+    needs: [resolve, suite]
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -59,7 +85,9 @@ jobs:
         with:
           repository: HassanAlBarshoumy/haseela
           token: ${{ secrets.CI_PAT }}
-          ref: ${{ inputs.ref || 'main' }}
+          # The exact commit the suite verified, not a branch name that may have
+          # moved while the suite was running.
+          ref: ${{ needs.resolve.outputs.sha }}
           path: src
           fetch-depth: 0
 
@@ -706,9 +734,13 @@ jobs:
           # refuses to publish without it, so a publish is always tied to one
           # source identity rather than to whatever the branch pointed at later.
           $sha = (git -C src rev-parse HEAD).Trim()
+          if ($sha -ne "${{ needs.resolve.outputs.sha }}") {
+            Write-Error "checked-out source is $sha but the suite verified ${{ needs.resolve.outputs.sha }}"
+            exit 1
+          }
           if ($sha -notmatch '^[0-9a-f]{40}$') { Write-Error "could not resolve the built commit: '$sha'"; exit 1 }
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) "art-staging/build_sha.txt"), $sha, [System.Text.UTF8Encoding]::new($false))
-          Write-Host "artifacts were built from $sha"
+          Write-Host "artifacts were built from $sha, the commit the suite verified"
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
@@ -730,7 +762,7 @@ jobs:
       # above) so src/resources/changelog.json is packed into the app; this
       # workflow only publishes the already-written notes.md.
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_tag != ''
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_tag != ''
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
