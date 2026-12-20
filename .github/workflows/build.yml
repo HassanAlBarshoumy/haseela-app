@@ -246,9 +246,11 @@ jobs:
         run: |
           # PyMuPDF ships MuPDF as one generated C file of ~2.7M lines. Compiling it
           # exhausted the MSVC heap (fatal error C1002, twice, even with
-          # --low-memory), so the package is copied beside the EXE as data instead:
-          # the app imports it lazily at the first PDF read, and the dist folder is
-          # on sys.path at runtime.
+          # --low-memory), so the package is copied beside the EXE instead: the app
+          # imports it lazily at the first PDF read, and the dist folder is on
+          # sys.path at runtime. --include-data-dir refuses code files by design
+          # (.py, .pyd and .dll are treated as code, not data), so each needed
+          # pattern is listed explicitly with --include-data-files.
           $sitePackages = python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])"
           $pymupdfDir = Join-Path $sitePackages 'pymupdf'
           if (-not (Test-Path -LiteralPath $pymupdfDir)) {
@@ -259,7 +261,9 @@ jobs:
           python -m nuitka `
             --standalone `
             --nofollow-import-to=pymupdf `
-            --include-data-dir=$pymupdfDir=pymupdf `
+            --include-data-files=$pymupdfDir\*.py=pymupdf/ `
+            --include-data-files=$pymupdfDir\*.pyd=pymupdf/ `
+            --include-data-files=$pymupdfDir\*.dll=pymupdf/ `
             --windows-disable-console `
             --assume-yes-for-downloads `
             --enable-plugin=pyside6 `
