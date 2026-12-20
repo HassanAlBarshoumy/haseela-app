@@ -240,31 +240,26 @@ jobs:
             nuitka-${{ runner.os }}-py${{ steps.setup-python.outputs.python-version || '3.15' }}-nk${{ steps.nuitka-version.outputs.version }}-
             nuitka-${{ runner.os }}-
 
-      # Nuitka's clang backend compiles very large generated C files with far
-      # less memory than MSVC's cl. A 2.1-million-line module (PyMuPDF's MuPDF)
-      # exhausted the MSVC heap with C1002; clang is the fallback that fits.
-      # windows-latest ships LLVM, but verify it and install if missing so the
-      # build never falls back to cl silently.
-      - name: Ensure LLVM clang is available for Nuitka
-        shell: pwsh
-        run: |
-          $clang = Get-Command clang -ErrorAction SilentlyContinue
-          if (-not $clang) {
-            Write-Host 'clang not found; installing LLVM'
-            choco install llvm -y --no-progress
-            $env:Path = "C:\Program Files\LLVM\bin;$env:Path"
-            $clang = Get-Command clang -ErrorAction SilentlyContinue
-          }
-          if (-not $clang) { Write-Error 'clang is required for the Nuitka build but was not found'; exit 1 }
-          clang --version
-
       - name: Build standalone EXE with Nuitka
         working-directory: src
         shell: pwsh
         run: |
+          # PyMuPDF ships MuPDF as one generated C file of ~2.7M lines. Compiling it
+          # exhausted the MSVC heap (fatal error C1002, twice, even with
+          # --low-memory), so the package is copied beside the EXE as data instead:
+          # the app imports it lazily at the first PDF read, and the dist folder is
+          # on sys.path at runtime.
+          $sitePackages = python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])"
+          $pymupdfDir = Join-Path $sitePackages 'pymupdf'
+          if (-not (Test-Path -LiteralPath $pymupdfDir)) {
+            Write-Error "pymupdf is not installed in site-packages: $pymupdfDir"
+            exit 1
+          }
+          Write-Host "pymupdf data dir: $pymupdfDir"
           python -m nuitka `
             --standalone `
-            --clang `
+            --nofollow-import-to=pymupdf `
+            --include-data-dir=$pymupdfDir=pymupdf `
             --windows-disable-console `
             --assume-yes-for-downloads `
             --enable-plugin=pyside6 `
@@ -508,7 +503,8 @@ jobs:
           $exe = Join-Path $bundle "haseela.exe"
           $requiredModules = @(
             "edge_tts", "aiohttp", "websockets", "certifi", "comtypes",
-            "winrt", "win32com", "win32comext", "keyring", "vosk", "sherpa_onnx", "sounddevice"
+            "winrt", "win32com", "win32comext", "keyring", "vosk", "sherpa_onnx", "sounddevice",
+            "pymupdf"
           )
           $missing = @()
           foreach ($mod in $requiredModules) {
@@ -526,6 +522,31 @@ jobs:
             exit 1
           }
           Write-Host "smoke-ok"
+
+      # PyMuPDF is shipped as data, not compiled, so its folder must carry the
+      # whole package including the native MuPDF library. A partial copy would
+      # only fail at the first PDF read on a user's machine.
+      - name: Verify PyMuPDF is shipped as data
+        shell: pwsh
+        run: |
+          $bundle = "src/dist/main.dist"
+          $pkg = Join-Path $bundle "pymupdf"
+          if (-not (Test-Path -LiteralPath $pkg)) {
+            Write-Error "pymupdf package folder missing from bundle: $pkg"
+            exit 1
+          }
+          $init = Join-Path $pkg "__init__.py"
+          if (-not (Test-Path -LiteralPath $init)) {
+            Write-Error "pymupdf package is incomplete: __init__.py missing"
+            exit 1
+          }
+          $native = @(Get-ChildItem -Path $pkg -Recurse -Include "_mupdf*","*.pyd","*.dll" -ErrorAction SilentlyContinue)
+          if ($native.Count -eq 0) {
+            Write-Error "pymupdf package has no native library; PDF reading would fail at runtime"
+            exit 1
+          }
+          $files = @(Get-ChildItem -Path $pkg -Recurse -File -ErrorAction SilentlyContinue)
+          Write-Host ("pymupdf-data-ok: " + $files.Count + " files, native=" + $native.Count)
 
       # Qt Multimedia carries card-audio playback (QMediaPlayer/QAudioOutput).
       # A PySide6-Essentials-only build drops these DLLs, so fail here instead
