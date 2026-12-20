@@ -35,6 +35,29 @@ jobs:
           gh run download ${{ inputs.run_id }} --repo ${{ github.repository }} --name haseela-portable --dir art-portable
           if ($LASTEXITCODE -ne 0) { Write-Error "portable artifact download failed"; exit 1 }
 
+      # البوابة: الأرتيفاكت موجودة حتى لو التشغيل فشل (gh run download مابيسألش عن
+      # النتيجة)، فالنشر كان ممكن من كوميت سويتّه حمرا. هنا بنقرأ نتيجة التشغيل
+      # نفسها: لازم completed وsuccess. التشغيل ما بيبقاش success إلا لو وظيفة
+      # "suite" (السويت الكاملة على نفس الشيفرة) نجحت، لأن build بيعتمد عليها.
+      - name: Refuse to publish from a run that did not pass the suite
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          $json = gh api "repos/${{ github.repository }}/actions/runs/$env:RUN_ID"
+          if ($LASTEXITCODE -ne 0) { Write-Error "cannot read build run $env:RUN_ID"; exit 1 }
+          $run = $json | ConvertFrom-Json
+          if ($run.status -ne "completed") {
+            Write-Error "build run $env:RUN_ID is still $($run.status); refusing to publish"
+            exit 1
+          }
+          if ($run.conclusion -ne "success") {
+            Write-Error "build run $env:RUN_ID concluded '$($run.conclusion)'; the suite did not pass for this source, so there is nothing safe to publish"
+            exit 1
+          }
+          Write-Host "build run $env:RUN_ID completed successfully, suite included"
+
       # هوية المخرجات: البناء بيسجّل وسمه في build_tag.txt جوه أرتيفاكت المثبت.
       # لو مش مطابق للوسم اللي بننشره، يبقى بننشر بيتا برقم جديد لشيفرة قديمة.
       - name: Verify the artifacts were built for this tag
@@ -56,7 +79,17 @@ jobs:
             Write-Error "these artifacts were built for $built, not $env:TAG"
             exit 1
           }
-          Write-Host "artifacts were built for $($env:TAG)"
+          $shaFile = "art-installer/build_sha.txt"
+          if (-not (Test-Path $shaFile)) {
+            Write-Error "this build run has no build_sha.txt; refusing to publish artifacts without a source identity"
+            exit 1
+          }
+          $sha = (Get-Content $shaFile -Raw -Encoding utf8).Trim()
+          if ($sha -notmatch '^[0-9a-f]{40}$') {
+            Write-Error "this build run recorded an unusable source identity '$sha'; refusing to publish"
+            exit 1
+          }
+          Write-Host "artifacts were built for $($env:TAG) from $sha"
 
       - name: Checkout the private source for the release notes
         uses: actions/checkout@v4
