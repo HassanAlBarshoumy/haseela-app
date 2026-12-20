@@ -160,16 +160,15 @@ jobs:
 
           import unicodedata
 
-          def flatten(value):
-              # استخراج العربية قد يعيد صور الحروف العرضية أو ترتيباً مختلفاً،
-              # فالمقارنة تكون بعد التوحيد وطرح المسافات والتشكيل.
-              value = unicodedata.normalize("NFKC", value)
-              value = "".join(ch for ch in value if not unicodedata.combining(ch))
-              return "".join(ch for ch in value if not ch.isspace())
+          def plain(word):
+              word = unicodedata.normalize("NFKC", word)
+              return "".join(ch for ch in word if not unicodedata.combining(ch))
 
-          def appears_in_order(needle, haystack):
-              it = iter(haystack)
-              return all(ch in it for ch in needle)
+          # PyMuPDF يعيد العربية هنا بصور الحروف العرضية وبترتيب بصري، فتصل الكلمة
+          # معكوسة الحروف ومعكوسة الترتيب. نقبل الكلمة إن طابقت أحد الوجهين.
+          def matches(probe_word, page_word):
+              want = plain(probe_word)
+              return plain(page_word) == want or plain(page_word)[::-1] == want
 
           check = pymupdf.open(pdf)
           report["page_count"] = check.page_count
@@ -178,7 +177,11 @@ jobs:
           report["page1_chars"] = len(first_text)
           report["page2_chars"] = len(second_text)
           report["page1_text"] = first_text[:80]
-          report["page1_has_probe_text"] = appears_in_order(flatten(text), flatten(first_text))
+          page_words = first_text.split()
+          probe_words = text.split()
+          found = sum(1 for word in probe_words if any(matches(word, other) for other in page_words))
+          report["probe_words_found"] = "{0}/{1}".format(found, len(probe_words))
+          report["page1_has_probe_text"] = found == len(probe_words)
           cover = 0.0
           for info in check[1].get_images(full=True):
               for rect in check[1].get_image_rects(info[0]):
