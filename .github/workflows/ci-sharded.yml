@@ -214,6 +214,30 @@ jobs:
               unknown.setdefault(f"{classname}::{name}", 0)
               unknown[f"{classname}::{name}"] += 1
 
+          # The baseline may shrink but not rot: a listed test that passes here
+          # means its entry is stale, and a stale entry would silently absorb the
+          # next real failure of that test.
+          passed = set()
+          for case in root.iter("testcase"):
+              if case.find("failure") is not None or case.find("error") is not None:
+                  continue
+              if case.find("skipped") is not None:
+                  continue
+              passed.add(f"{case.get('classname') or ''}::{case.get('name') or ''}")
+          stale = sorted(
+              entry
+              for entry in known
+              if any(key == entry or key.startswith(entry + "[") for key in passed)
+          )
+          if stale:
+              for entry in stale:
+                  print(f"BASELINE STALE {entry}")
+              print(
+                  "RESULT: FAIL (a listed test now passes; remove it from "
+                  ".github/suite-baseline.txt so the list can only shrink)"
+              )
+              sys.exit(1)
+
           if unknown:
               for node in sorted(unknown):
                   print(f"NEW FAILURE {node}")
