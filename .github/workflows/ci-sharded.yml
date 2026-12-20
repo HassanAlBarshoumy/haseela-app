@@ -214,20 +214,47 @@ jobs:
               unknown.setdefault(f"{classname}::{name}", 0)
               unknown[f"{classname}::{name}"] += 1
 
-          # The baseline may shrink but not rot: a listed test that passes here
-          # means its entry is stale, and a stale entry would silently absorb the
-          # next real failure of that test.
-          passed = set()
+          # A shard that collected nothing (or skipped everything) must not look
+          # like a green shard: no failures is not the same as a suite that ran.
+          MIN_PASSED = 100
+          outcomes = {}
+          passed_count = 0
+          skipped_count = 0
           for case in root.iter("testcase"):
+              key = f"{case.get('classname') or ''}::{case.get('name') or ''}"
               if case.find("failure") is not None or case.find("error") is not None:
-                  continue
-              if case.find("skipped") is not None:
-                  continue
-              passed.add(f"{case.get('classname') or ''}::{case.get('name') or ''}")
+                  outcome = "fail"
+              elif case.find("skipped") is not None:
+                  outcome = "skip"
+                  skipped_count += 1
+              else:
+                  outcome = "pass"
+                  passed_count += 1
+              for entry in known:
+                  if key == entry or key.startswith(entry + "["):
+                      outcomes.setdefault(entry, set()).add(outcome)
+
+          if passed_count < MIN_PASSED:
+              print(
+                  f"RESULT: FAIL (only {passed_count} tests passed in this shard; "
+                  "the suite did not run)"
+              )
+              sys.exit(1)
+          if skipped_count > (passed_count + skipped_count) // 2:
+              print(
+                  f"RESULT: FAIL ({skipped_count} of {passed_count + skipped_count} "
+                  "cases were skipped; the suite did not really run)"
+              )
+              sys.exit(1)
+
+          # The baseline may shrink but not rot: an entry whose every executed
+          # case passed is stale, and a stale entry would silently absorb the
+          # next real failure of that same test. A partly-skipped entry whose
+          # executed cases all pass is stale too.
           stale = sorted(
               entry
-              for entry in known
-              if any(key == entry or key.startswith(entry + "[") for key in passed)
+              for entry, seen in outcomes.items()
+              if "pass" in seen and "fail" not in seen
           )
           if stale:
               for entry in stale:
