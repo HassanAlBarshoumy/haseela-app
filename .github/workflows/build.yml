@@ -31,7 +31,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Gate: the same suite the harness runs, on the same checked-out source, as a
+  # required job. A red suite means the build job never starts, so no artifact
+  # can exist for a commit that did not pass. This closes the hole where a
+  # publish took artifacts from a run that only ran three contract test files.
+  suite:
+    uses: ./.github/workflows/ci-sharded.yml
+    with:
+      ref: ${{ inputs.ref || 'main' }}
+    secrets: inherit
+
   build:
+    needs: suite
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -691,6 +702,13 @@ jobs:
           New-Item -ItemType Directory -Force art-staging | Out-Null
           Copy-Item "src/installer/haseela-setup.exe" "art-staging/haseela-setup.exe" -Force
           Copy-Item "src/resources/build_tag.txt" "art-staging/build_tag.txt" -Force
+          # The exact private commit the artifacts were built from. beta-release
+          # refuses to publish without it, so a publish is always tied to one
+          # source identity rather than to whatever the branch pointed at later.
+          $sha = (git -C src rev-parse HEAD).Trim()
+          if ($sha -notmatch '^[0-9a-f]{40}$') { Write-Error "could not resolve the built commit: '$sha'"; exit 1 }
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "art-staging/build_sha.txt"), $sha, [System.Text.UTF8Encoding]::new($false))
+          Write-Host "artifacts were built from $sha"
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4

@@ -68,10 +68,12 @@ jobs:
           rm -f "$RUNNER_TEMP/fetch.log"
           echo "checkout OK"
 
-      - name: Set up Python 3.14
+      # نفس نسخة البناء (3.15) بالضبط: السويت هي البوابة، فلو اشتغلت على نسخة
+      # أقدم من اللي بيتشحن بيها، انحدار يخص 3.15 يعدّي البوابة ويفشل عند المستخدم.
+      - name: Set up Python 3.15
         uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
+          python-version: "3.15"
           cache: pip
           cache-dependency-path: src/requirements-dev.txt
 

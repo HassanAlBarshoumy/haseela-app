@@ -4,6 +4,15 @@ name: Private tests (4 shards)
 # Never pull_request, so a fork never receives the private-source token.
 # ci.yml stays as the single-job full run and remains a working fallback.
 on:
+  # Reused by build.yml as a required job, so a build (and therefore anything
+  # publishable) cannot exist unless this exact source passed the suite.
+  workflow_call:
+    inputs:
+      ref:
+        description: Private-source ref (branch, tag or commit SHA). Defaults to main.
+        required: false
+        type: string
+        default: main
   workflow_dispatch:
     inputs:
       ref:
