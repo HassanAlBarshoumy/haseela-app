@@ -44,13 +44,13 @@ jobs:
         run: |
           $marker = "art-installer/build_tag.txt"
           if (-not (Test-Path $marker)) {
-            Write-Warning "this build run has no build_tag.txt (built before the identity change); skipping the artifact identity check"
-            exit 0
+            Write-Error "this build run has no build_tag.txt; refusing to publish artifacts without build identity"
+            exit 1
           }
           $built = (Get-Content $marker -Raw -Encoding utf8).Trim()
           if ([string]::IsNullOrWhiteSpace($built)) {
-            Write-Warning "this build run recorded an empty build tag; skipping the artifact identity check"
-            exit 0
+            Write-Error "this build run recorded an empty build tag; refusing to publish artifacts without build identity"
+            exit 1
           }
           if ($built -ne $env:TAG) {
             Write-Error "these artifacts were built for $built, not $env:TAG"
