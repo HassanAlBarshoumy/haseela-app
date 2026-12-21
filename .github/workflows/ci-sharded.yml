@@ -21,6 +21,15 @@ on:
         required: false
         type: boolean
         default: false
+      tb:
+        description: >-
+          pytest traceback style for the failing shard log. Default no keeps
+          the log to the FAILED lines only; any other pytest --tb value prints
+          the traceback itself, which can carry private source lines into this
+          public log. Ask for it explicitly, one run at a time.
+        required: false
+        type: string
+        default: "no"
   workflow_dispatch:
     inputs:
       ref:
@@ -32,6 +41,15 @@ on:
         required: false
         type: boolean
         default: false
+      tb:
+        description: >-
+          pytest traceback style for the failing shard log. Default no keeps
+          the log to the FAILED lines only; any other pytest --tb value prints
+          the traceback itself, which can carry private source lines into this
+          public log.
+        required: false
+        type: string
+        default: "no"
   push:
     branches: ["main"]
 
@@ -107,7 +125,8 @@ jobs:
       # carries the private project's test names and file paths, and this
       # repository is public. Only counts are uploaded; the names of failing
       # tests are printed to this job's own log, which is what a red shard
-      # needs to be diagnosable.
+      # needs to be diagnosable. The traceback itself is off by default and
+      # only the tb input turns it on, one run at a time.
       - name: Run tests (names of failures only)
         continue-on-error: ${{ inputs.baseline }}
         shell: pwsh
@@ -117,9 +136,13 @@ jobs:
           $codeFile = Join-Path $env:RUNNER_TEMP "pytest-exit.txt"
           $outFile = Join-Path $env:RUNNER_TEMP "pytest-out.txt"
           $files = @(Get-Content ..\mine.txt)
-          python -m pytest -q --tb=no --show-capture=no -p no:cacheprovider -o junit_family=xunit2 --junitxml="$report" -rf @files > $outFile 2>&1
+          python -m pytest -q --tb=${{ inputs.tb || 'no' }} --show-capture=no -p no:cacheprovider -o junit_family=xunit2 --junitxml="$report" -rf @files > $outFile 2>&1
           $LASTEXITCODE | Out-File -FilePath $codeFile -Encoding ascii
-          Get-Content $outFile | Where-Object { $_ -match '^FAILED ' -or $_ -match '^ERROR ' }
+          if ("${{ inputs.tb || 'no' }}" -ne "no") {
+            Get-Content $outFile
+          } else {
+            Get-Content $outFile | Where-Object { $_ -match '^FAILED ' -or $_ -match '^ERROR ' }
+          }
           Copy-Item $report ..\report-${{ matrix.shard }}.xml -ErrorAction SilentlyContinue
           Write-Host "shard ${{ matrix.shard }} test run finished"
 
