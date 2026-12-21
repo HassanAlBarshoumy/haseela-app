@@ -58,9 +58,29 @@ jobs:
           '@ | Set-Content -Encoding utf8 probe.py
           python probe.py
 
-      - name: Run the file with full output
+      - name: Pair it with the tests that move APPDATA_DIR
         shell: pwsh
         working-directory: src
         run: |
-          python -m pytest tests/test_restore_missing_media.py -vv --tb=long -p no:cacheprovider --no-header
+          python -m pytest tests/test_data_location.py tests/test_restore_missing_media.py -q --tb=long -p no:cacheprovider --no-header
+          exit 0
+
+      - name: Pair it with the corrupt-database tests
+        shell: pwsh
+        working-directory: src
+        run: |
+          python -m pytest tests/test_corrupt_database_startup.py tests/test_restore_missing_media.py -q --tb=long -p no:cacheprovider --no-header
+          exit 0
+
+      - name: Run the whole shard 4 file set
+        shell: pwsh
+        working-directory: src
+        run: |
+          $all = python -m pytest --collect-only -q 2>$null
+          $files = @($all | Where-Object { $_ -match '\.py$' } | ForEach-Object { $_.Split('::')[0] } | Sort-Object -Unique)
+          $mine = @()
+          for ($i = 0; $i -lt $files.Count; $i++) { if (($i % 4) -eq 3) { $mine += $files[$i] } }
+          Write-Host "shard 4 files: $($mine.Count)"
+          $mine | Set-Content files.txt
+          python -m pytest -q --tb=long -p no:cacheprovider --no-header @files.txt
           exit 0
