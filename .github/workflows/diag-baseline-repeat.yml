@@ -1,0 +1,62 @@
+name: تكرار تست الـbaseline (مؤقت)
+
+# مؤقت: يشغّل تست واحد تلات مرات على ويندوز عشان نعرف هل بقى ناجح فعلاً ولا متقلب.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Private-source ref
+        required: false
+        type: string
+        default: 657f6ed8575a9464a92b84caba925f44a0bf773f
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diag-baseline-${{ inputs.ref || 'default' }}
+  cancel-in-progress: true
+
+jobs:
+  repeat:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Check out the harness repository
+        uses: actions/checkout@v4
+
+      - name: Check out the private source
+        uses: actions/checkout@v4
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: ${{ inputs.ref || '657f6ed8575a9464a92b84caba925f44a0bf773f' }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip --quiet
+          python -m pip install --quiet -r src/requirements-dev.txt
+          python -m pip install --quiet requests edge-tts
+
+      - name: Run the same test three times
+        shell: pwsh
+        working-directory: src
+        run: |
+          $node = "tests/test_toast_paths_and_snooze_silence.py::test_shortcut_check_without_a_known_start_menu_is_unknown"
+          for ($i = 1; $i -le 3; $i++) {
+            Write-Host "=== RUN $i ==="
+            python -m pytest $node -v -p no:cacheprovider --tb=short
+            Write-Host "EXIT_$i=$LASTEXITCODE"
+          }
+          exit 0
