@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: diag-a11y-${{ inputs.ref || 'default' }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   a11y:
