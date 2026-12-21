@@ -150,6 +150,20 @@ jobs:
           echo "PYTHONPATH=$RUNNER_TEMP/audio-stub" >> "$GITHUB_ENV"
           echo "audio stub OK"
 
+      # بوابة ruff: مجموعة القواعد اللي الشجرة نضيفة منها فعلًا (استيراد أو
+      # متغيّر غير مستخدم في كود الإنتاج). كانت خطوة ruff تحت set +e، فمخرجاته
+      # بتتسجل وبس: 20 مخالفة في الإنتاج كانت بتعدّي البوابة. المخرجات (وفيها
+      # مسارات الكود الخاص) تروح للتقرير المشفَّر، والسجل العام يشوف الأعداد
+      # ورمز الخروج فقط.
+      - name: Ruff gate (no unused imports or variables in production)
+        run: |
+          cd src
+          set +e
+          python -m ruff check --select F401,F841 --exclude tests . --output-format concise > "$RUNNER_TEMP/ruff-gate.txt" 2>&1
+          code=$?
+          echo "ruff gate: exit ${code}, $(wc -l < "$RUNNER_TEMP/ruff-gate.txt") lines (details in the encrypted report)"
+          exit $code
+
       # كل مخرجات الاختبارات تُحوَّل إلى ملف؛ يظهر في السجل رمز الخروج وحجم
       # التقرير فقط. الرسائل التفصيلية تُقرأ بعد فك التشفير.
       - name: Run tests
@@ -157,7 +171,10 @@ jobs:
           cd src
           set +e
           {
-            echo "== ruff check =="
+            echo "== ruff check (whole tree, informational) =="
+            # الشجرة لسه فيها 375 مخالفة قديمة (98 منها F401/F841 في tests/)،
+            # فالبوابة على مجموعة فرعية نضيفة. اللي بيمنع الانحدار في الإنتاج
+            # هي خطوة Ruff gate فوق؛ ده سجل للديْن الباقي.
             python -m ruff check . 2>&1 | tail -40
             echo "== ruff format --check =="
             python -m ruff format --check . 2>&1 | tail -20
@@ -176,6 +193,8 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           [ -f tests-report.txt ] || echo "no output captured" > tests-report.txt
+          # مخرجات بوابة ruff مسارات كود خاص، فمكانها التقرير المشفَّر.
+          [ -f ruff-gate.txt ] && { echo "== ruff gate =="; cat ruff-gate.txt; } >> tests-report.txt
           gpg --batch --yes --trust-model always --recipient 898849A087520C0C98FD5AD6D5CE4B1FF447903F --output tests-report.txt.gpg --encrypt tests-report.txt
           shred -u tests-report.txt 2>/dev/null || rm -f tests-report.txt
           rm -rf "$GITHUB_WORKSPACE/src"
