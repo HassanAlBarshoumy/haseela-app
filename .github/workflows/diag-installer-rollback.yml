@@ -105,7 +105,8 @@ jobs:
             $p = Start-Process -FilePath $setup -ArgumentList @("/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=$app","/LOG=$root\$tag.log") -PassThru
             while ($sw.Elapsed.TotalSeconds -lt 90 -and -not $p.HasExited -and -not (Test-Path $back)) { Start-Sleep -Milliseconds 10 }
             $seen = Test-Path $back
-            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force; Start-Sleep -Milliseconds 700 }
+            if (-not $p.HasExited) { & taskkill.exe /F /T /PID $p.Id 2>&1 | Out-Null; Start-Sleep -Milliseconds 1500 }
+            Get-Process -Name "haseela-setup","setup","Setup" -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*haseela*" } | Stop-Process -Force -ErrorAction SilentlyContinue
             $sw.Stop()
             Write-Host ("DIAG " + $tag + " seen=" + $seen + " elapsed=" + [math]::Round($sw.Elapsed.TotalSeconds,2))
             if (Test-Path $log) { Get-Content $log -Tail 10 | ForEach-Object { Write-Host "DIAGLOG $_" } }
@@ -128,6 +129,7 @@ jobs:
             Start-Sleep 1
             Check "S4 restore script brought the app back" (Test-Path "$app\haseela.exe") "app not restored"
             Check "S4 rollback folder gone after restore" (-not (Test-Path $back)) "rollback still there"
+            if (Test-Path $log) { Get-Content $log -Tail 12 | ForEach-Object { Write-Host "DIAGPOST $_" } }
             Check "S4 restore logged" (LogHas "previous version restored") "log line missing"
           }
 
