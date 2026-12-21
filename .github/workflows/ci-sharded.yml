@@ -177,6 +177,18 @@ jobs:
             exit 1
           }
 
+          # انهارت الأولى ونجحت التانية: آخر [file] في المحاولة الأولى هو الملف
+          # المسؤول، ولو ما طبعناهوش بيضيع السبب اللي البلجن موجود عشانه.
+          if ($attempts.Count -gt 1) {
+            $firstMarker = Get-Content $attempts[0] | Select-String -Pattern '\[file\] [A-Za-z0-9_./-]+\.py' | Select-Object -Last 1
+            if ($firstMarker) {
+              $firstText = ($firstMarker.Line -replace '.*\[file\] ', '[file] ').Trim()
+              Write-Host "shard ${{ matrix.shard }} crashed on attempt 1 after: $firstText"
+            } else {
+              Write-Host "shard ${{ matrix.shard }} crashed on attempt 1 with no [file] line"
+            }
+          }
+
           $outFile = $attempts[-1]
           if ("${{ inputs.tb || 'no' }}" -ne "no") {
             Get-Content $outFile
