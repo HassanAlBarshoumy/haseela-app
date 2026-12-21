@@ -13,8 +13,28 @@
 بيتشغّل بـ``-p pytest_file_trace`` مع ``PYTHONPATH`` على مجلد الملف ده.
 """
 
+import os
+
 _seen = set()
 _config = None
+
+
+def _relative(path):
+    """مسار نسبي للسجل العام: مفيش مسار مطلق ولا حرف سواقة.
+
+    nodeid عادة نسبي أصلًا، لكن لما pytest بيتنادى بمسارات مطلقة (زي التشغيل
+    اليدوي) بيبقى مطلق، والسجل هنا عام فما ينفعش يطلع D:\\a\\...
+    """
+    path = path.replace("\\", "/")
+    if not os.path.isabs(path):
+        return path
+    try:
+        rel = os.path.relpath(path, os.getcwd())
+    except ValueError:
+        rel = os.path.basename(path)
+    if rel.startswith(".."):
+        rel = os.path.basename(path)
+    return rel.replace("\\", "/")
 
 
 def pytest_configure(config):
@@ -23,7 +43,7 @@ def pytest_configure(config):
 
 
 def pytest_runtest_logstart(nodeid, location):
-    path = nodeid.split("::")[0]
+    path = _relative(nodeid.split("::")[0])
     if path in _seen:
         return
     _seen.add(path)
