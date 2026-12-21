@@ -179,6 +179,18 @@ jobs:
           }
 
           Fresh
+          $null = RunSetup $app "s8a"
+          $locked = "$env:TEMP\locked-restore.cmd"
+          Copy-Item $captured $locked -Force
+          & icacls.exe $locked /deny "$($env:USERNAME):(D)" | Out-Null
+          & cmd.exe /c $locked
+          $rc = $LASTEXITCODE
+          Check "S8 exit stays 0 when the script cannot delete itself" ($rc -eq 0) "exit=$rc"
+          Check "S8 the script is still there when deletion is denied" (Test-Path $locked) "script vanished"
+          & icacls.exe $locked /remove:d "$($env:USERNAME)" | Out-Null
+          Remove-Item $locked -Force -ErrorAction SilentlyContinue
+
+          Fresh
           $code = RunSetup $app "s7a"
           New-Item -ItemType Directory -Force -Path $back | Out-Null
           Set-Content -Path "$back\stale.txt" -Value "stale"
