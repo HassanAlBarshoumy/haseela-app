@@ -18,6 +18,7 @@ jobs:
           TOKEN: ${{ secrets.CI_PAT }}
         run: |
           set -uo pipefail
+          mkdir -p /tmp/g && cd /tmp/g && git init -q .
           H="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           R=https://github.com/HassanAlBarshoumy/haseela.git
           echo "=== BEFORE ==="
