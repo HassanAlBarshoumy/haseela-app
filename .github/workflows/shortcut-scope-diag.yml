@@ -18,7 +18,7 @@ jobs:
         with:
           repository: HassanAlBarshoumy/haseela
           token: ${{ secrets.CI_PAT }}
-          ref: main
+          ref: fix/shortcut-scope-tests
           path: src
           fetch-depth: 1
           persist-credentials: false
