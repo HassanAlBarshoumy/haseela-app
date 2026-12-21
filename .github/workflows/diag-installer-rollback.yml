@@ -51,21 +51,23 @@ jobs:
         run: |
           $t = "$env:TEMP\probe"
           New-Item -ItemType Directory -Force -Path $t | Out-Null
-          $tail = @('@echo off','(goto) 2>nul & del /f /q "%~f0" >nul 2>&1 & exit 0')
-          Set-Content "$t\a.cmd" -Value $tail -Encoding ascii
-          & cmd.exe /c "$t\a.cmd"
-          Write-Host "PROBE plain exit=$LASTEXITCODE stillthere=$(Test-Path "$t\a.cmd")"
-          Set-Content "$t\b.cmd" -Value $tail -Encoding ascii
-          & icacls.exe "$t\b.cmd" /deny "$($env:USERNAME):(D)" | Out-Null
-          & cmd.exe /c "$t\b.cmd"
-          Write-Host "PROBE denied exit=$LASTEXITCODE stillthere=$(Test-Path "$t\b.cmd")"
-          & icacls.exe "$t\b.cmd" /remove:d "$($env:USERNAME)" | Out-Null
-          Set-Content "$t\c.cmd" -Value @('@echo off','exit 0') -Encoding ascii
-          & cmd.exe /c "$t\c.cmd"
-          Write-Host "PROBE plainexitonly exit=$LASTEXITCODE"
-          Set-Content "$t\d.cmd" -Value @('@echo off','echo reached >> "%TEMP%\probe\ran.txt"','(goto) 2>nul & del /f /q "%~f0" >nul 2>&1 & exit 0') -Encoding ascii
-          & cmd.exe /c "$t\d.cmd"
-          Write-Host "PROBE ran=$(Test-Path "$t\ran.txt") exit=$LASTEXITCODE"
+          function New-Probe($name) {
+            Set-Content "$t\$name.cmd" -Value @('@echo off', "echo $name >> `"$t\ran.txt`"", '(goto) 2>nul & del /f /q "%~f0" >nul 2>&1 & exit 0') -Encoding ascii
+          }
+          function Ran($name) { ((Get-Content "$t\ran.txt" -ErrorAction SilentlyContinue) -contains $name) }
+          New-Probe "p1"
+          & cmd.exe /c "$t\p1.cmd"
+          Write-Host "PROBE p1 plain exit=$LASTEXITCODE ran=$(Ran 'p1') stillthere=$(Test-Path "$t\p1.cmd")"
+          New-Probe "p2"
+          & icacls.exe "$t\p2.cmd" /deny "$($env:USERNAME):(D)" | Out-Null
+          & cmd.exe /c "$t\p2.cmd"
+          Write-Host "PROBE p2 denied exit=$LASTEXITCODE ran=$(Ran 'p2') stillthere=$(Test-Path "$t\p2.cmd")"
+          & icacls.exe "$t\p2.cmd" /remove:d "$($env:USERNAME)" | Out-Null
+          New-Probe "p3"
+          $h = [IO.File]::Open("$t\p3.cmd", 'Open', 'Read', 'Read')
+          & cmd.exe /c "$t\p3.cmd"
+          Write-Host "PROBE p3 locked exit=$LASTEXITCODE ran=$(Ran 'p3') stillthere=$(Test-Path "$t\p3.cmd")"
+          $h.Close()
 
       - name: Run the rollback scenarios
         shell: pwsh
