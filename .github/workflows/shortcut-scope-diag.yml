@@ -1,0 +1,65 @@
+name: Shortcut scope diagnosis (temporary)
+
+on:
+  push:
+    branches:
+      - "shortcut-scope-diag"
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out private source
+        uses: actions/checkout@v4
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: main
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip --quiet
+          python -m pip install --quiet -r src/requirements-dev.txt
+          python -m pip install --quiet requests edge-tts
+
+      - name: Probe the shortcut helpers on this runner
+        shell: pwsh
+        working-directory: src
+        run: |
+          @'
+          import os, sys
+          import toast_winrt as t
+          print("platform:", sys.platform)
+          print("windll:", t.windll)
+          print("APPDATA:", os.environ.get("APPDATA"))
+          print("PROGRAMDATA:", os.environ.get("PROGRAMDATA"))
+          print("ALLUSERSPROFILE:", os.environ.get("ALLUSERSPROFILE"))
+          print("personal_dir:", t._personal_programs_dir())
+          print("shared_dir:", t._shared_programs_dir())
+          print("paths:", t.shortcut_paths())
+          print("scope:", repr(t.install_scope()))
+          print("shortcut_path:", t.shortcut_path())
+          print("exists:", t.shortcut_exists())
+          print("location:", t.shortcut_location())
+          '@ | Set-Content -Encoding utf8 probe.py
+          python probe.py
+
+      - name: Run the file with full output
+        shell: pwsh
+        working-directory: src
+        run: |
+          python -m pytest tests/test_shortcut_scope.py -vv --tb=long -p no:cacheprovider --no-header
+          exit 0
