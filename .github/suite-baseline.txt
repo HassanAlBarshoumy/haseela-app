@@ -11,10 +11,6 @@
 # breakage, not a new one. A new failing *function* is a new failure.
 #
 # Keep this list shrinking; never add a test to make a red branch buildable.
-tests.test_backup_cleanup_order::test_journal_previous_is_none_when_nothing_moved
-tests.test_corrupt_database_startup::test_restore_preserves_the_corrupt_file_and_brings_the_database_back
-tests.test_corrupt_database_startup::test_restore_refuses_when_the_live_database_is_healthy
-tests.test_corrupt_database_startup::test_restore_stops_when_the_corrupt_copy_fails
 tests.test_import_download_failures_beta36::test_engine_download_stops_on_cancel
 tests.test_notification_click_opens_app::test_absolute_paths_are_not_shown
 tests.test_notification_click_opens_app::test_an_unreadable_app_log_is_described
