@@ -127,18 +127,31 @@ jobs:
       # tests are printed to this job's own log, which is what a red shard
       # needs to be diagnosable. The traceback itself is off by default and
       # only the tb input turns it on, one run at a time.
+      # تشخيص انهيار أصلي: العملية بتموت بـ0xC0000005 قبل ما pytest يكتب
+      # report.xml، فمفيش أثر لأي تست. الاتنين دول بيخلّوا الانهيار مقروء:
+      #   PYTHONFAULTHANDLER: C traceback فيه اسم الموديول على stderr.
+      #   pytest_file_trace: سطر [file] قبل كل ملف تست، فآخر سطر هو المسؤول.
+      # الكتابة بتتفلش بعد كل سطر، فالسطر الأخير بيوصل للوج حتى لو الانهيار
+      # جامد. مفيش تغيير في سلوك التستات: عرض بس.
       - name: Run tests (names of failures only)
         continue-on-error: ${{ inputs.baseline }}
         shell: pwsh
         working-directory: src
+        env:
+          PYTHONFAULTHANDLER: "1"
+          PYTHONPATH: ${{ github.workspace }}/.github/scripts
         run: |
           $report = Join-Path $env:RUNNER_TEMP "report.xml"
           $codeFile = Join-Path $env:RUNNER_TEMP "pytest-exit.txt"
           $outFile = Join-Path $env:RUNNER_TEMP "pytest-out.txt"
           $files = @(Get-Content ..\mine.txt)
-          python -m pytest -q --tb=${{ inputs.tb || 'no' }} --show-capture=no -p no:cacheprovider -o junit_family=xunit2 --junitxml="$report" -rf @files > $outFile 2>&1
+          python -m pytest -q --tb=${{ inputs.tb || 'no' }} --show-capture=no -p no:cacheprovider -p pytest_file_trace -o junit_family=xunit2 --junitxml="$report" -rf @files > $outFile 2>&1
           $LASTEXITCODE | Out-File -FilePath $codeFile -Encoding ascii
-          if ("${{ inputs.tb || 'no' }}" -ne "no") {
+          if (-not (Test-Path $report)) {
+            # انهيار: التقرير مش موجود، فآخر أسطر المخرجات هي الدليل الوحيد.
+            Write-Host "no junit report was produced; last 50 lines of pytest output:"
+            Get-Content $outFile -Tail 50
+          } elseif ("${{ inputs.tb || 'no' }}" -ne "no") {
             Get-Content $outFile
           } else {
             Get-Content $outFile | Where-Object { $_ -match '^FAILED ' -or $_ -match '^ERROR ' }
@@ -163,6 +176,15 @@ jobs:
               root = ET.parse(path).getroot()
           except Exception:
               print("no shard report was produced")
+              # انهيار أصلي: آخر أسطر مخرجات pytest فيها سطر [file] الأخير
+              # (الملف اللي كان شغال) وC traceback لو faulthandler اشتغل.
+              out_path = os.path.join(os.environ["RUNNER_TEMP"], "pytest-out.txt")
+              try:
+                  tail = open(out_path, encoding="utf-8", errors="replace").read().splitlines()[-50:]
+              except OSError:
+                  tail = ["(no pytest output was captured)"]
+              for line in tail:
+                  print(f"  {line}")
               root = None
           if root is not None:
               suites = [root] if root.tag == "testsuite" else list(root)
@@ -215,6 +237,17 @@ jobs:
               root = ET.parse(report).getroot()
           except Exception as exc:
               print(f"RESULT: FAIL (no readable shard report: {exc})")
+              # الانهيار الأصلي بيقتل pytest قبل كتابة التقرير، فالسطر ده لوحده
+              # ما بيقولش مين المسؤول. آخر 50 سطر فيها سطر [file] الأخير
+              # (الملف اللي كان شغال) وC traceback لو faulthandler اشتغل.
+              out_path = os.path.join(os.environ["RUNNER_TEMP"], "pytest-out.txt")
+              try:
+                  tail = open(out_path, encoding="utf-8", errors="replace").read().splitlines()[-50:]
+              except OSError:
+                  tail = ["(no pytest output was captured)"]
+              print("last 50 lines of pytest output:")
+              for line in tail:
+                  print(f"  {line}")
               sys.exit(1)
 
           unknown = {}
