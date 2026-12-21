@@ -33,7 +33,7 @@ jobs:
           Set-Content -Path dist/main.dist/haseela.exe -Value "stub" -Encoding ascii
           Set-Content -Path dist/main.dist/bin/HaseelaActivate.exe -Value "stub" -Encoding ascii
           Copy-Item resources/haseela.ico dist/main.dist/resources/haseela.ico
-          $bytes = New-Object byte[] (100 * 1024 * 1024)
+          $bytes = New-Object byte[] (300 * 1024 * 1024)
           (New-Object Random 7).NextBytes($bytes)
           [IO.File]::WriteAllBytes("$PWD\dist\main.dist\payload.bin", $bytes)
 
@@ -99,15 +99,28 @@ jobs:
           Check "S3 no rollback folder at the end" (-not (Test-Path $back)) "rollback left behind"
           Check "S3 new install present" (Test-Path "$app\haseela.exe") "missing exe"
 
+          $captured = "$env:TEMP\captured-restore.cmd"
+          function TryKillMidInstall($tag) {
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process -FilePath $setup -ArgumentList @("/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=$app","/LOG=$root\$tag.log") -PassThru
+            while ($sw.Elapsed.TotalSeconds -lt 90 -and -not $p.HasExited -and -not (Test-Path $back)) { Start-Sleep -Milliseconds 10 }
+            $seen = Test-Path $back
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force; Start-Sleep -Milliseconds 700 }
+            $sw.Stop()
+            Write-Host ("DIAG " + $tag + " seen=" + $seen + " elapsed=" + [math]::Round($sw.Elapsed.TotalSeconds,2))
+            if (Test-Path $log) { Get-Content $log -Tail 10 | ForEach-Object { Write-Host "DIAGLOG $_" } }
+            return $seen
+          }
+
           Fresh
-          $code = RunSetup $app "s4a"
-          $p = Start-Process -FilePath $setup -ArgumentList @("/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=$app","/LOG=$root\s4b.log") -PassThru
-          $deadline = (Get-Date).AddSeconds(120)
-          while ((Get-Date) -lt $deadline -and -not $p.HasExited -and -not (Test-Path $back)) { Start-Sleep -Milliseconds 20 }
-          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
-          Start-Sleep 2
+          $null = RunSetup $app "s4a"
+          $seen = TryKillMidInstall "s4b"
+          if (-not $seen) { Fresh; $null = RunSetup $app "s4c"; $seen = TryKillMidInstall "s4d" }
+          if (-not $seen) { Fresh; $null = RunSetup $app "s4e"; $seen = TryKillMidInstall "s4f" }
+          Check "S4 caught the install after the move" $seen "every install finished before the kill"
           Check "S4 rollback folder exists after the kill" (Test-Path $back) "no rollback folder"
           Check "S4 restore script written" (Test-Path "$back\restore.cmd") "no restore.cmd"
+          if (Test-Path "$back\restore.cmd") { Copy-Item "$back\restore.cmd" $captured -Force }
           $runonce = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce" -ErrorAction SilentlyContinue).HaseelaRollbackRestore
           Check "S4 RunOnce registered" ($null -ne $runonce) "RunOnce value missing"
           if (Test-Path "$back\restore.cmd") {
@@ -118,13 +131,13 @@ jobs:
             Check "S4 restore logged" (LogHas "previous version restored") "log line missing"
           }
 
-          Fresh
-          $code = RunSetup $app "s5a"
-          $copy = "$root\orphan-restore.cmd"
-          Copy-Item "$back\restore.cmd" $copy -ErrorAction SilentlyContinue
-          if (-not (Test-Path $copy)) {
-            Check "S5 could not obtain a restore script" $false "no script to test"
+          if (-not (Test-Path $captured)) {
+            Check "S5 needs a restore script" $false "S4 never produced one"
+            Check "S6 needs a restore script" $false "S4 never produced one"
           } else {
+            Fresh
+            $copy = "$env:TEMP\orphan-restore.cmd"
+            Copy-Item $captured $copy -Force
             $before = (Get-ChildItem $root -Force | Measure-Object).Count
             & cmd.exe /c "$copy"
             $code = $LASTEXITCODE
@@ -132,27 +145,25 @@ jobs:
             Check "S5 script without a rollback folder exits quietly" ($code -eq 0) "exit=$code"
             Check "S5 nothing was created or deleted" ($before -eq $after) "root changed: $before -> $after"
             Check "S5 said there was nothing to restore" (LogHas "no rollback folder; nothing to do") "log line missing"
-          }
 
-          Fresh
-          $code = RunSetup $app "s6a"
-          $scriptText = Get-Content "$back\restore.cmd" -Raw -ErrorAction SilentlyContinue
-          New-Item -ItemType Directory -Force -Path $back | Out-Null
-          Set-Content -Path "$back\restore.cmd" -Value $scriptText -Encoding ascii
-          Remove-Item -Recurse -Force $app -ErrorAction SilentlyContinue
-          New-Item -ItemType Directory -Force -Path $app | Out-Null
-          Set-Content -Path "$app\partial.txt" -Value "partial"
-          $handle = [IO.File]::Open("$app\partial.txt", 'Open', 'Read', 'None')
-          & cmd.exe /c "$back\restore.cmd"
-          $code = $LASTEXITCODE
-          Check "S6 locked folder makes the script give up" ($code -ne 0) "exit=$code"
-          Check "S6 partial folder untouched" (Test-Path "$app\partial.txt") "partial folder changed"
-          Check "S6 rollback folder untouched" (Test-Path $back) "rollback folder changed"
-          Check "S6 gave up after three attempts" (LogHas "giving up; nothing was changed") "log line missing"
-          $handle.Close()
-          & cmd.exe /c "$back\restore.cmd"
-          Start-Sleep 1
-          Check "S6 unlocked run restores" (Test-Path "$app\payload.bin") "app not restored"
+            Fresh
+            $null = RunSetup $app "s6a"
+            Move-Item $app $back
+            Copy-Item $captured "$back\restore.cmd" -Force
+            New-Item -ItemType Directory -Force -Path $app | Out-Null
+            Set-Content -Path "$app\partial.txt" -Value "partial"
+            $handle = [IO.File]::Open("$app\partial.txt", 'Open', 'Read', 'None')
+            & cmd.exe /c "$back\restore.cmd"
+            $code = $LASTEXITCODE
+            Check "S6 locked folder makes the script give up" ($code -ne 0) "exit=$code"
+            Check "S6 partial folder untouched" (Test-Path "$app\partial.txt") "partial folder changed"
+            Check "S6 rollback folder untouched" (Test-Path $back) "rollback folder changed"
+            Check "S6 gave up after three attempts" (LogHas "giving up; nothing was changed") "log line missing"
+            $handle.Close()
+            & cmd.exe /c "$back\restore.cmd"
+            Start-Sleep 1
+            Check "S6 unlocked run restores" (Test-Path "$app\haseela.exe") "app not restored"
+          }
 
           Fresh
           $code = RunSetup $app "s7a"
