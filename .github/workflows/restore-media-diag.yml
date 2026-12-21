@@ -72,6 +72,37 @@ jobs:
           python -m pytest tests/test_corrupt_database_startup.py tests/test_restore_missing_media.py -q --tb=long -p no:cacheprovider --no-header
           exit 0
 
+      - name: Add diagnostics to the failing line
+        shell: pwsh
+        working-directory: src
+        run: |
+          @'
+          import io
+          path = "tests/test_restore_missing_media.py"
+          text = io.open(path, encoding="utf-8").read()
+          marker = '    live = os.path.join(database.APPDATA_DIR, "haseela.db")'
+          assert marker in text, "marker missing"
+          diag = marker + "\n" + "\n".join([
+              "    import log_common as _lc",
+              "    print('DIAG live', repr(live))",
+              "    print('DIAG dirname', repr(os.path.dirname(live)), os.path.isdir(os.path.dirname(live)))",
+              "    print('DIAG exists', os.path.exists(live), 'isdir', os.path.isdir(live), 'islink', os.path.islink(live))",
+              "    try:",
+              "        print('DIAG listdir', os.listdir(os.path.dirname(live))[:20])",
+              "    except OSError as exc:",
+              "        print('DIAG listdir failed', repr(exc))",
+              "    try:",
+              "        print('DIAG lstat', os.lstat(live))",
+              "    except OSError as exc:",
+              "        print('DIAG lstat failed', repr(exc))",
+              "    print('DIAG APPDATA_DIR', repr(database.APPDATA_DIR), repr(_lc.APPDATA_DIR))",
+          ])
+          text = text.replace(marker, diag, 1)
+          io.open(path, "w", encoding="utf-8").write(text)
+          print("patched")
+          '@ | Set-Content -Encoding utf8 patch_test.py
+          python patch_test.py
+
       - name: Run the whole shard 4 file set
         shell: pwsh
         working-directory: src
