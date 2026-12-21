@@ -109,6 +109,7 @@ jobs:
       # tests are printed to this job's own log, which is what a red shard
       # needs to be diagnosable.
       - name: Run tests (names of failures only)
+        continue-on-error: ${{ inputs.baseline }}
         shell: pwsh
         working-directory: src
         run: |
