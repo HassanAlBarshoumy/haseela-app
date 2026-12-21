@@ -1,0 +1,66 @@
+name: Restore missing media diagnosis (temporary)
+
+on:
+  push:
+    branches:
+      - "restore-media-diag"
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out private source
+        uses: actions/checkout@v4
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: main
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip --quiet
+          python -m pip install --quiet -r src/requirements-dev.txt
+          python -m pip install --quiet requests edge-tts
+
+      - name: Probe the appdata folder
+        shell: pwsh
+        working-directory: src
+        run: |
+          @'
+          import os, tempfile
+          os.environ["APPDATA"] = tempfile.mkdtemp(prefix="haseela-test-appdata-")
+          os.environ["LOCALAPPDATA"] = os.environ["APPDATA"]
+          import log_common
+          print("APPDATA:", os.environ["APPDATA"])
+          print("APPDATA_DIR:", log_common.APPDATA_DIR)
+          print("dir exists:", os.path.isdir(log_common.APPDATA_DIR))
+          target = os.path.join(log_common.APPDATA_DIR, "haseela.db")
+          print("target exists:", os.path.exists(target), "is dir:", os.path.isdir(target))
+          try:
+              with open(target, "wb") as handle:
+                  handle.write(b"x")
+              print("open ok")
+          except OSError as exc:
+              print("open failed:", repr(exc), "errno", exc.errno)
+          '@ | Set-Content -Encoding utf8 probe.py
+          python probe.py
+
+      - name: Run the file with full output
+        shell: pwsh
+        working-directory: src
+        run: |
+          python -m pytest tests/test_restore_missing_media.py -vv --tb=long -p no:cacheprovider --no-header
+          exit 0
