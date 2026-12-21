@@ -1,5 +1,8 @@
 # Tests that already fail on main in this harness (the Windows runner), as of
 # run 50617243670 (main, 2026-12-20): 22 failures + 29 errors.
+# Pruned 2026-12-21 after run 50802452926: 16 entries whose tests now pass
+# were removed, leaving the two below. The suite itself was green in run
+# 50800628342 on e1aa4c8f.
 #
 # The release gate does not require an absolute green suite, because the suite is
 # not green on main. It requires that no *new* test starts failing: a failing
@@ -11,21 +14,5 @@
 # breakage, not a new one. A new failing *function* is a new failure.
 #
 # Keep this list shrinking; never add a test to make a red branch buildable.
-tests.test_import_download_failures_beta36::test_engine_download_stops_on_cancel
-tests.test_notification_click_opens_app::test_absolute_paths_are_not_shown
-tests.test_notification_click_opens_app::test_an_unreadable_app_log_is_described
-tests.test_restore_missing_media::test_corrupt_path_reports_missing_media
 tests.test_sapi_real_com_busy::test_is_busy_reports_true_from_another_thread_while_speaking
-tests.test_shortcut_scope::test_a_per_user_install_uses_the_personal_shortcut
-tests.test_shortcut_scope::test_a_shared_shortcut_counts_as_an_existing_shortcut
-tests.test_shortcut_scope::test_an_all_users_install_uses_the_shared_shortcut
-tests.test_shortcut_scope::test_an_unknown_programs_folder_is_not_reported_as_missing
-tests.test_shortcut_scope::test_the_diagnostics_name_an_unregistered_scope
-tests.test_shortcut_scope::test_the_diagnostics_say_where_the_shortcut_is
-tests.test_shortcut_scope::test_the_location_names_both_shortcuts
-tests.test_shortcut_scope::test_the_location_names_the_shared_shortcut
-tests.test_shortcut_scope::test_without_a_scope_and_nothing_on_disk_the_personal_path_is_used
-tests.test_shortcut_scope::test_without_a_scope_the_existing_shortcut_decides
-tests.test_speech_channel_constants::test_a_new_request_clears_the_long_utterance
-tests.test_toast_paths_and_snooze_silence::test_shortcut_check_reports_true_and_false_for_a_real_check
 tests.test_toast_paths_and_snooze_silence::test_shortcut_check_without_appdata_is_unknown
