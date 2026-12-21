@@ -14,5 +14,8 @@
 # breakage, not a new one. A new failing *function* is a new failure.
 #
 # Keep this list shrinking; never add a test to make a red branch buildable.
+# An entry must name a test that exists: the baseline-integrity job in
+# ci-sharded.yml collects the suite and fails on an entry that matches no
+# collected test, so a renamed or deleted test cannot keep a free pass.
 tests.test_sapi_real_com_busy::test_is_busy_reports_true_from_another_thread_while_speaking
-tests.test_toast_paths_and_snooze_silence::test_shortcut_check_without_appdata_is_unknown
+tests.test_toast_paths_and_snooze_silence::test_shortcut_check_without_a_known_start_menu_is_unknown
