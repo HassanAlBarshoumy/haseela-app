@@ -1,0 +1,153 @@
+name: Installer rollback scenarios (temporary)
+
+on:
+  push:
+    branches:
+      - "diag/**"
+
+permissions:
+  contents: read
+
+jobs:
+  scenarios:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out private source
+        uses: actions/checkout@v4
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: fix/installer-rollback
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+
+      - name: Stub the Nuitka output
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/main.dist/resources, dist/main.dist/bin | Out-Null
+          Set-Content -Path dist/main.dist/haseela.exe -Value "stub" -Encoding ascii
+          Set-Content -Path dist/main.dist/bin/HaseelaActivate.exe -Value "stub" -Encoding ascii
+          Copy-Item resources/haseela.ico dist/main.dist/resources/haseela.ico
+          $bytes = New-Object byte[] (20 * 1024 * 1024)
+          (New-Object Random 7).NextBytes($bytes)
+          [IO.File]::WriteAllBytes("$PWD\dist\main.dist\payload.bin", $bytes)
+
+      - name: Compile the installer
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          & $iscc haseela.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Test-Path "installer\haseela-setup.exe")) { exit 1 }
+          Write-Host "installer compiled"
+
+      - name: Run the rollback scenarios
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          $setup   = "$PWD\installer\haseela-setup.exe"
+          $root    = "C:\rt"
+          $app     = "$root\Haseela"
+          $back    = "$app.rollback"
+          $log     = "$env:LOCALAPPDATA\Haseela\logs\installer.log"
+          $script:fails = 0
+          function Check($name, $cond, $detail) {
+            if ($cond) { Write-Host "PASS  $name" }
+            else { Write-Host "FAIL  $name :: $detail"; $script:fails++ }
+          }
+          function Fresh {
+            if (Test-Path "$app\unins000.exe") { & "$app\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART | Out-Null; Start-Sleep 2 }
+            Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+            Remove-Item -Force $log -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force -Path $root | Out-Null
+          }
+          function RunSetup($dir, $tag) {
+            $a = @("/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=$dir","/LOG=$root\$tag.log")
+            $p = Start-Process -FilePath $setup -ArgumentList $a -Wait -PassThru
+            return $p.ExitCode
+          }
+          function LogHas($text) { (Test-Path $log) -and ((Get-Content $log -Raw) -like "*$text*") }
+
+          Fresh
+          $code = RunSetup $app "s1"
+          Check "S1 exit code 0" ($code -eq 0) "exit=$code"
+          Check "S1 app folder has files" (Test-Path "$app\haseela.exe") "missing exe"
+          Check "S1 no rollback folder" (-not (Test-Path $back)) "rollback left behind"
+          Check "S1 log says nothing to move" (LogHas "no previous install folder") "log line missing"
+
+          $code = RunSetup $app "s2"
+          Check "S2 exit code 0" ($code -eq 0) "exit=$code"
+          Check "S2 no rollback folder" (-not (Test-Path $back)) "rollback left behind"
+          Check "S2 log says folder moved aside" (LogHas "moved the install folder aside") "log line missing"
+          Check "S2 app still has files" (Test-Path "$app\haseela.exe") "missing exe"
+
+          Fresh
+          $code = RunSetup $app "s3a"
+          Set-Content -Path "$app\marker-old.txt" -Value "old"
+          Move-Item $app $back
+          New-Item -ItemType Directory -Force -Path $app | Out-Null
+          Set-Content -Path "$app\partial.txt" -Value "partial"
+          $code = RunSetup $app "s3b"
+          Check "S3 exit code 0" ($code -eq 0) "exit=$code"
+          Check "S3 stale copy restored first" (LogHas "found a rollback folder from an earlier attempt") "log line missing"
+          Check "S3 started the new install after the restore" (LogHas "restored the earlier attempt; starting the new install") "log line missing"
+          Check "S3 no rollback folder at the end" (-not (Test-Path $back)) "rollback left behind"
+          Check "S3 new install present" (Test-Path "$app\haseela.exe") "missing exe"
+
+          Fresh
+          $code = RunSetup $app "s4a"
+          $p = Start-Process -FilePath $setup -ArgumentList @("/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=$app","/LOG=$root\s4b.log") -PassThru
+          Start-Sleep -Milliseconds 900
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          Start-Sleep 2
+          Check "S4 rollback folder exists after the kill" (Test-Path $back) "no rollback folder"
+          Check "S4 restore script written" (Test-Path "$back\restore.cmd") "no restore.cmd"
+          $runonce = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce" -ErrorAction SilentlyContinue).HaseelaRollbackRestore
+          Check "S4 RunOnce registered" ($null -ne $runonce) "RunOnce value missing"
+          if (Test-Path "$back\restore.cmd") {
+            & cmd.exe /c "$back\restore.cmd"
+            Start-Sleep 1
+            Check "S4 restore script brought the app back" (Test-Path "$app\haseela.exe") "app not restored"
+            Check "S4 rollback folder gone after restore" (-not (Test-Path $back)) "rollback still there"
+            Check "S4 restore logged" (LogHas "previous version restored") "log line missing"
+          }
+
+          Fresh
+          $before = (Get-ChildItem $root -Force | Measure-Object).Count
+          & cmd.exe /c "$back\restore.cmd" 2>$null
+          $code = $LASTEXITCODE
+          $after = (Get-ChildItem $root -Force | Measure-Object).Count
+          Check "S5 script without a rollback folder exits quietly" ($code -eq 0) "exit=$code"
+          Check "S5 nothing was created or deleted" ($before -eq $after) "root changed: $before -> $after"
+
+          Fresh
+          $code = RunSetup $app "s6a"
+          Move-Item $app $back
+          New-Item -ItemType Directory -Force -Path $app | Out-Null
+          Set-Content -Path "$app\partial.txt" -Value "partial"
+          $handle = [IO.File]::Open("$app\partial.txt", 'Open', 'Read', 'None')
+          & cmd.exe /c "$back\restore.cmd"
+          $code = $LASTEXITCODE
+          Check "S6 locked folder makes the script give up" ($code -ne 0) "exit=$code"
+          Check "S6 partial folder untouched" (Test-Path "$app\partial.txt") "partial folder changed"
+          Check "S6 rollback folder untouched" (Test-Path $back) "rollback folder changed"
+          Check "S6 gave up after three attempts" (LogHas "giving up; nothing was changed") "log line missing"
+          $handle.Close()
+          & cmd.exe /c "$back\restore.cmd"
+          Check "S6 unlocked run restores" (Test-Path "$app\haseela.exe") "app not restored"
+
+          Fresh
+          $code = RunSetup $app "s7a"
+          New-Item -ItemType Directory -Force -Path $back | Out-Null
+          Set-Content -Path "$back\stale.txt" -Value "stale"
+          & "$app\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART | Out-Null
+          Start-Sleep 2
+          Check "S7 uninstall removed the rollback folder" (-not (Test-Path $back)) "rollback survived uninstall"
+
+          Write-Host "=== failures: $($script:fails) ==="
+          if ($script:fails -gt 0) { exit 1 }
