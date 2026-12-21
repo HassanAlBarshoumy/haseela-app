@@ -187,11 +187,25 @@ jobs:
       # وسم البناء: النسخة التجريبية بتقول عن نفسها رقم الإصدار الأساسي
       # (2.4.0)، فبدون الملف ده مقارنة اكتمال التثبيت بتفشل بعد كل تثبيت
       # ناجح، والترقية للمستقر ما بتظهرش. الملف بيشيب مع resources/.
+      #
+      # الوسم بيتكتب من الوسم اللي **هيتنشر** (publish_tag) مش من APP_VERSION:
+      # APP_VERSION مقصود يفضل 2.4.0 والهوية بتيجي من الوسم، فبناء اتنشر
+      # كـv2.4.0-beta.41 كان بيسجّل v2.4.0 والنشر بيرفضه. build_tag يبقى
+      # احتياطيًا لو حد بعته صريح، وبعده وسم الـref لو البناء من تاج.
       - name: Record the build tag
         shell: pwsh
         env:
-          BUILD_TAG: ${{ inputs.build_tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || '' }}
+          BUILD_TAG: ${{ inputs.publish_tag || inputs.build_tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || '' }}
         run: |
+          # وسمان مختلفان = هويتان متناقضتان لنفس المخرجات. publish_tag بيغلب
+          # في التعبير فوق، لكن الغلبة الصامتة بتخلي المخرجات تتنشر تحت اسم
+          # غير اللي الباني قصده، فبنرفض بدل ما نخمّن.
+          $publish = "${{ inputs.publish_tag }}".Trim()
+          $explicit = "${{ inputs.build_tag }}".Trim()
+          if ($publish -and $explicit -and ($publish -ne $explicit)) {
+            Write-Error "publish_tag '$publish' and build_tag '$explicit' disagree; refusing to build with two identities"
+            exit 1
+          }
           New-Item -ItemType Directory -Force src/resources | Out-Null
           if ([string]::IsNullOrWhiteSpace($env:BUILD_TAG)) {
             Write-Warning "no build_tag input; the app will report APP_VERSION only"

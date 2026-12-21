@@ -113,7 +113,14 @@ jobs:
             Write-Error "this build run recorded an empty build tag; refusing to publish artifacts without build identity"
             exit 1
           }
-          if ($built -ne $env:TAG) {
+          # وسم مستقر (v2.4.0) لازم يطابق بالحرف. وسم بيتا (v2.4.0-beta.42)
+          # بيقبل كمان مخرجات مسجّلة رقمه الأساسي (v2.4.0)، لأن هوية البيتا
+          # بتيجي من الوسم وAPP_VERSION مقصود يفضل 2.4.0. أي رقم أساسي مختلف
+          # بيفشل زي ما هو.
+          $tagBase = $env:TAG
+          if ($env:TAG -match '^(v?[0-9]+\.[0-9]+\.[0-9]+)-') { $tagBase = $Matches[1] }
+          $identityOk = ($built -eq $env:TAG) -or (($tagBase -ne $env:TAG) -and ($built -eq $tagBase))
+          if (-not $identityOk) {
             Write-Error "these artifacts were built for $built, not $env:TAG"
             exit 1
           }
