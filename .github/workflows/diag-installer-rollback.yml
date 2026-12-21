@@ -126,7 +126,12 @@ jobs:
           Check "S4 RunOnce registered" ($null -ne $runonce) "RunOnce value missing"
           if (Test-Path "$back\restore.cmd") {
             & cmd.exe /c "$back\restore.cmd"
+            $rc = $LASTEXITCODE
+            Write-Host "DIAGRC restore exit=$rc"
             Start-Sleep 1
+            Check "S4 restore script exit 0" ($rc -eq 0) "exit=$rc"
+            Check "S4 no parked leftover" (-not (Test-Path "$app.broken")) "parked partial folder left behind"
+            Check "S4 restore script cleaned itself up" (-not (Test-Path "$back\restore.cmd")) "restore.cmd still on disk"
             Check "S4 restore script brought the app back" (Test-Path "$app\haseela.exe") "app not restored"
             Check "S4 rollback folder gone after restore" (-not (Test-Path $back)) "rollback still there"
             if (Test-Path $log) { Get-Content $log -Tail 12 | ForEach-Object { Write-Host "DIAGPOST $_" } }
