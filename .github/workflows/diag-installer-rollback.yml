@@ -55,6 +55,7 @@ jobs:
           $app     = "$root\Haseela"
           $back    = "$app.rollback"
           $log     = "$env:LOCALAPPDATA\Haseela\logs\installer.log"
+          $rscript = "$env:LOCALAPPDATA\Haseela\logs\restore.cmd"
           $script:fails = 0
           function Check($name, $cond, $detail) {
             if ($cond) { Write-Host "PASS  $name" }
@@ -120,22 +121,27 @@ jobs:
           if (-not $seen) { Fresh; $null = RunSetup $app "s4e"; $seen = TryKillMidInstall "s4f" }
           Check "S4 caught the install after the move" $seen "every install finished before the kill"
           Check "S4 rollback folder exists after the kill" (Test-Path $back) "no rollback folder"
-          Check "S4 restore script written" (Test-Path "$back\restore.cmd") "no restore.cmd"
-          if (Test-Path "$back\restore.cmd") { Copy-Item "$back\restore.cmd" $captured -Force }
+          Check "S4 restore script written outside the install folder" (Test-Path $rscript) "no script at $rscript"
+          $target = ""
+          if (Test-Path $rscript) { Copy-Item $rscript $captured -Force; $target = $rscript }
+          elseif (Test-Path "$back\restore.cmd") { Copy-Item "$back\restore.cmd" $captured -Force; $target = "$back\restore.cmd" }
           $runonce = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce" -ErrorAction SilentlyContinue).HaseelaRollbackRestore
           Check "S4 RunOnce registered" ($null -ne $runonce) "RunOnce value missing"
-          if (Test-Path "$back\restore.cmd") {
-            & cmd.exe /c "$back\restore.cmd"
+          if ($target -ne "") {
+            & cmd.exe /c $target
             $rc = $LASTEXITCODE
             Write-Host "DIAGRC restore exit=$rc"
             Start-Sleep 1
+            if (Test-Path $log) { Get-Content $log -Tail 12 | ForEach-Object { Write-Host "DIAGPOST $_" } }
             Check "S4 restore script exit 0" ($rc -eq 0) "exit=$rc"
             Check "S4 no parked leftover" (-not (Test-Path "$app.broken")) "parked partial folder left behind"
-            Check "S4 restore script cleaned itself up" (-not (Test-Path "$back\restore.cmd")) "restore.cmd still on disk"
+            Check "S4 restore script cleaned itself up" (-not (Test-Path $rscript)) "restore.cmd still on disk"
             Check "S4 restore script brought the app back" (Test-Path "$app\haseela.exe") "app not restored"
             Check "S4 rollback folder gone after restore" (-not (Test-Path $back)) "rollback still there"
-            if (Test-Path $log) { Get-Content $log -Tail 12 | ForEach-Object { Write-Host "DIAGPOST $_" } }
             Check "S4 restore logged" (LogHas "previous version restored") "log line missing"
+            Check "S4 restore finished logged" (LogHas "restore finished") "log line missing"
+            $runonce = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce" -ErrorAction SilentlyContinue).HaseelaRollbackRestore
+            Check "S4 RunOnce cleared after the restore" ($null -eq $runonce) "RunOnce value still there"
           }
 
           if (-not (Test-Path $captured)) {
