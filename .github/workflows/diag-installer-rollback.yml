@@ -205,12 +205,13 @@ jobs:
           $null = RunSetup $app "s8a"
           $locked = "$env:TEMP\locked-restore.cmd"
           Copy-Item $captured $locked -Force
-          & icacls.exe $locked /deny "$($env:USERNAME):(D)" | Out-Null
+          $h = [IO.File]::Open($locked, 'Open', 'Read', 'Read')
           & cmd.exe /c $locked
           $rc = $LASTEXITCODE
           Check "S8 exit stays 0 when the script cannot delete itself" ($rc -eq 0) "exit=$rc"
-          Check "S8 the script is still there when deletion is denied" (Test-Path $locked) "script vanished"
-          & icacls.exe $locked /remove:d "$($env:USERNAME)" | Out-Null
+          Check "S8 the script ran even though it was locked" (LogHas "no rollback folder; nothing to do") "log line missing"
+          Check "S8 the script is still there while it is locked" (Test-Path $locked) "script vanished"
+          $h.Close()
           Remove-Item $locked -Force -ErrorAction SilentlyContinue
 
           Fresh
