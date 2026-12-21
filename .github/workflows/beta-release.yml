@@ -80,21 +80,20 @@ jobs:
           }
           Write-Host "run $env:RUN_ID: $($suite.Count) suite shards, all successful"
 
-          # One run per tag: an older run's artifacts must not be re-uploaded
-          # under the same tag with --clobber after a newer build exists.
-          $jq = '.workflow_runs[] | select((.inputs.build_tag // "") == "' + $env:TAG + '" or (.inputs.publish_tag // "") == "' + $env:TAG + '") | .id'
-          $ids = gh api "repos/$repo/actions/workflows/build.yml/runs?per_page=100" --paginate --jq $jq
-          if ($LASTEXITCODE -ne 0) { Write-Error "cannot list build runs for $env:TAG"; exit 1 }
-          $newest = ($ids | ForEach-Object { [long]$_ } | Measure-Object -Maximum).Maximum
-          if (-not $newest) {
-            Write-Error "no build run records the tag $env:TAG; refusing to publish from an unidentified run"
+          # هوية التشغيل من نفس النداء اللي قُرأ فوق: البناء لازم يكون من
+          # build.yml على main. GitHub مابيرجّعش الحقل inputs على كائن
+          # التشغيل، فالفحص القديم اللي كان بيدوّر على inputs.build_tag في
+          # قايمة التشغيلات كان مستحيل يلاقي أي وسم، وكان بيمنع كل نشر.
+          # الوسم والمصدر بيتأكدوا من الأرتيفاكت نفسها في الخطوة اللي بعدها.
+          if ($run.head_branch -ne "main") {
+            Write-Error "build run $env:RUN_ID ran on branch '$($run.head_branch)', not main; refusing to publish"
             exit 1
           }
-          if ([long]$env:RUN_ID -ne [long]$newest) {
-            Write-Error "run $newest is the newest build for $env:TAG; refusing to publish the older run $env:RUN_ID"
+          if ($run.path -ne ".github/workflows/build.yml") {
+            Write-Error "build run $env:RUN_ID did not run build.yml; refusing to publish"
             exit 1
           }
-          Write-Host "run $env:RUN_ID is the newest build for $env:TAG"
+          Write-Host "run $env:RUN_ID: build.yml on main, concluded $($run.conclusion)"
 
       # هوية المخرجات: البناء بيسجّل وسمه في build_tag.txt جوه أرتيفاكت المثبت.
       # لو مش مطابق للوسم اللي بننشره، يبقى بننشر بيتا برقم جديد لشيفرة قديمة.
@@ -102,6 +101,7 @@ jobs:
         shell: pwsh
         env:
           TAG: ${{ inputs.tag }}
+          SOURCE_REF: ${{ inputs.source_ref }}
         run: |
           $marker = "art-installer/build_tag.txt"
           if (-not (Test-Path $marker)) {
@@ -125,6 +125,14 @@ jobs:
           $sha = (Get-Content $shaFile -Raw -Encoding utf8).Trim()
           if ($sha -notmatch '^[0-9a-f]{40}$') {
             Write-Error "this build run recorded an unusable source identity '$sha'; refusing to publish"
+            exit 1
+          }
+          # 40 حرف بتثبت إن فيه هوية، مش إنها الشجرة الصح. الهوية لازم تكون
+          # نفس الـsource_ref اللي بننشر منه، وإلا بننشر ملاحظات شجرة
+          # ومخرجات شجرة تانية.
+          $want = ($env:SOURCE_REF).Trim()
+          if ($sha -ne $want) {
+            Write-Error "these artifacts were built from $sha, not $want; refusing to publish"
             exit 1
           }
           Write-Host "artifacts were built for $($env:TAG) from $sha"
