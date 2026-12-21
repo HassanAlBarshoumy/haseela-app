@@ -1,0 +1,40 @@
+name: Remove a stray ref (temporary)
+
+# مؤقت: يفحص وجود refs/main على ريموت haseela ويمسحه.
+# مابيطبعش أسماء الفروع: بيطبع الأعداد والهاشات بس.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Inspect and remove the stray ref
+        env:
+          TOKEN: ${{ secrets.CI_PAT }}
+        run: |
+          set -uo pipefail
+          H="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          R=https://github.com/HassanAlBarshoumy/haseela.git
+          echo "=== BEFORE ==="
+          git -c http.extraheader="$H" ls-remote "$R" > before.txt
+          echo "rc=$?"
+          echo "refs total: $(wc -l < before.txt)"
+          echo "stray refs/main: $(grep -c 'refs/main$' before.txt || true)"
+          grep 'refs/main$' before.txt || echo "no refs/main line"
+          echo "heads/main: $(grep 'refs/heads/main$' before.txt || echo none)"
+          echo "=== DELETE ==="
+          git -c http.extraheader="$H" push "$R" :refs/main
+          echo "delete rc=$?"
+          echo "=== AFTER ==="
+          git -c http.extraheader="$H" ls-remote "$R" > after.txt
+          echo "rc=$?"
+          echo "refs total: $(wc -l < after.txt)"
+          echo "stray refs/main: $(grep -c 'refs/main$' after.txt || true)"
+          echo "heads/main: $(grep 'refs/heads/main$' after.txt || echo none)"
+          echo "=== TAGS ==="
+          echo "tags: $(grep -c 'refs/tags/' after.txt || true)"
