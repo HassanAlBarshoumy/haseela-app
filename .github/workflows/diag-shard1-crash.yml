@@ -68,15 +68,17 @@ jobs:
           Write-Host "shard 1: $($mine.Count) of $($files.Count) files"
           $mine | Set-Content -Encoding utf8 ..\mine.txt
 
-      - name: Run shard 1 verbosely
+      - name: Run shard 1 with the build flags
         shell: pwsh
         working-directory: src
         run: |
           $log = Join-Path $env:GITHUB_WORKSPACE "shard1-log.txt"
+          $report = Join-Path $env:RUNNER_TEMP "report.xml"
           $env:PYTHONFAULTHANDLER = "1"
           $files = @(Get-Content ..\mine.txt)
-          python -u -X faulthandler -m pytest -v -p no:cacheprovider --tb=line @files 2>&1 | Tee-Object -FilePath $log
+          python -u -X faulthandler -m pytest -q --tb=no --show-capture=no -p no:cacheprovider -o junit_family=xunit2 --junitxml="$report" -rf @files 2>&1 | Tee-Object -FilePath $log
           Write-Host "EXITCODE=$LASTEXITCODE"
+          Write-Host "REPORT_EXISTS=$(Test-Path $report)"
           exit 0
 
       - name: Show the last 60 lines
@@ -85,3 +87,4 @@ jobs:
         run: |
           $log = Join-Path $env:GITHUB_WORKSPACE "shard1-log.txt"
           if (Test-Path $log) { Get-Content $log -Tail 60 } else { Write-Host "no log file was produced" }
+          Write-Host "REPORT_AT_END=$(Test-Path (Join-Path $env:RUNNER_TEMP 'report.xml'))"
