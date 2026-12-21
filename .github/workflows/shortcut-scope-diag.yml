@@ -57,6 +57,26 @@ jobs:
           '@ | Set-Content -Encoding utf8 probe.py
           python probe.py
 
+      - name: Probe how the folder is resolved when the environment changes
+        shell: pwsh
+        working-directory: src
+        run: |
+          @'
+          import os, pathlib, tempfile
+          import toast_winrt as t
+          base = pathlib.Path(tempfile.mkdtemp())
+          for name in ("user", "programdata", "programdata2"):
+              (base / name / "Microsoft" / "Windows" / "Start Menu" / "Programs").mkdir(parents=True, exist_ok=True)
+          os.environ["APPDATA"] = str(base / "user")
+          os.environ["PROGRAMDATA"] = str(base / "programdata")
+          print("A", t.shortcut_paths())
+          os.environ["PROGRAMDATA"] = str(base / "programdata2")
+          print("B", t.shortcut_paths())
+          print("common known folder:", t._known_folder(t.CSIDL_COMMON_PROGRAMS, "PROGRAMDATA"))
+          print("personal known folder:", t._known_folder(t.CSIDL_PROGRAMS, "APPDATA"))
+          '@ | Set-Content -Encoding utf8 probe2.py
+          python probe2.py
+
       - name: Run the file with full output
         shell: pwsh
         working-directory: src
