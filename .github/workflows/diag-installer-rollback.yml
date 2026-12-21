@@ -46,6 +46,27 @@ jobs:
           if (-not (Test-Path "installer\haseela-setup.exe")) { exit 1 }
           Write-Host "installer compiled"
 
+      - name: Probe cmd self-delete semantics
+        shell: pwsh
+        run: |
+          $t = "$env:TEMP\probe"
+          New-Item -ItemType Directory -Force -Path $t | Out-Null
+          $tail = @('@echo off','(goto) 2>nul & del /f /q "%~f0" >nul 2>&1 & exit 0')
+          Set-Content "$t\a.cmd" -Value $tail -Encoding ascii
+          & cmd.exe /c "$t\a.cmd"
+          Write-Host "PROBE plain exit=$LASTEXITCODE stillthere=$(Test-Path "$t\a.cmd")"
+          Set-Content "$t\b.cmd" -Value $tail -Encoding ascii
+          & icacls.exe "$t\b.cmd" /deny "$($env:USERNAME):(D)" | Out-Null
+          & cmd.exe /c "$t\b.cmd"
+          Write-Host "PROBE denied exit=$LASTEXITCODE stillthere=$(Test-Path "$t\b.cmd")"
+          & icacls.exe "$t\b.cmd" /remove:d "$($env:USERNAME)" | Out-Null
+          Set-Content "$t\c.cmd" -Value @('@echo off','exit 0') -Encoding ascii
+          & cmd.exe /c "$t\c.cmd"
+          Write-Host "PROBE plainexitonly exit=$LASTEXITCODE"
+          Set-Content "$t\d.cmd" -Value @('@echo off','echo reached >> "%TEMP%\probe\ran.txt"','(goto) 2>nul & del /f /q "%~f0" >nul 2>&1 & exit 0') -Encoding ascii
+          & cmd.exe /c "$t\d.cmd"
+          Write-Host "PROBE ran=$(Test-Path "$t\ran.txt") exit=$LASTEXITCODE"
+
       - name: Run the rollback scenarios
         shell: pwsh
         run: |
