@@ -160,7 +160,10 @@ jobs:
           # [file] في اللوج» ما بيفرقش بين «البلجن مش شغال» و«مفيش انهيار».
           $marker = Get-Content $outFile | Select-String -Pattern '\[file\] [A-Za-z0-9_./-]+\.py' | Select-Object -Last 1
           if ($marker) {
-            Write-Host "pytest_file_trace loaded; last file: $($marker.Line.Trim())"
+            # مع -q سطر [file] بيبقى على نفس سطر نقط التقدّم، فبناخد من آخر
+            # "[file] " للآخر بدل ما نطبع النقط.
+            $markerText = ($marker.Line -replace '.*\[file\] ', '[file] ').Trim()
+            Write-Host "pytest_file_trace loaded; last file: $markerText"
           } else {
             Write-Host "WARNING: pytest_file_trace printed no [file] line in this shard"
           }
