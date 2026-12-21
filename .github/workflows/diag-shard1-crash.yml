@@ -1,0 +1,87 @@
+name: تشخيص انهيار شارد ١ (مؤقت)
+
+# مؤقت: يشغّل نفس قائمة ملفات شارد ١ اللي ci-sharded بيختارها، بـ-v وfaulthandler،
+# عشان يبان آخر تست بدأ قبل الانهيار الأصلي.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Private-source ref
+        required: false
+        type: string
+        default: 927bc98076117057eae5e115d8d50bd2a214f1a5
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diag-shard1-${{ inputs.ref || 'default' }}
+  cancel-in-progress: false
+
+jobs:
+  shard1:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONFAULTHANDLER: "1"
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Check out the harness repository
+        uses: actions/checkout@v4
+
+      - name: Check out the private source
+        uses: actions/checkout@v4
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: ${{ inputs.ref || '927bc98076117057eae5e115d8d50bd2a214f1a5' }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip --quiet
+          python -m pip install --quiet -r src/requirements-dev.txt
+          python -m pip install --quiet requests edge-tts
+
+      - name: Select shard 1 files
+        shell: pwsh
+        working-directory: src
+        run: |
+          $all = python -m pytest --collect-only -q 2>$null
+          if ($LASTEXITCODE -ne 0) { throw "collecting the suite failed" }
+          $files = $all |
+            Where-Object { $_ -match '::' } |
+            ForEach-Object { ($_ -split '::')[0] } |
+            Sort-Object -Unique
+          $mine = @()
+          for ($i = 0; $i -lt $files.Count; $i++) {
+            if (($i % 4) -eq 0) { $mine += $files[$i] }
+          }
+          Write-Host "shard 1: $($mine.Count) of $($files.Count) files"
+          $mine | Set-Content -Encoding utf8 ..\mine.txt
+
+      - name: Run shard 1 verbosely
+        shell: pwsh
+        working-directory: src
+        run: |
+          $log = Join-Path $env:GITHUB_WORKSPACE "shard1-log.txt"
+          $env:PYTHONFAULTHANDLER = "1"
+          $files = @(Get-Content ..\mine.txt)
+          python -u -X faulthandler -m pytest -v -p no:cacheprovider --tb=line @files 2>&1 | Tee-Object -FilePath $log
+          Write-Host "EXITCODE=$LASTEXITCODE"
+          exit 0
+
+      - name: Show the last 60 lines
+        if: always()
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:GITHUB_WORKSPACE "shard1-log.txt"
+          if (Test-Path $log) { Get-Content $log -Tail 60 } else { Write-Host "no log file was produced" }
