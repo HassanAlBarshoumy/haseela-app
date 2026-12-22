@@ -243,10 +243,22 @@ jobs:
       # نصوص Qt القياسية مثل قوائم السياق وأزرار الحوارات تحتاج ملف الترجمة داخل
       # الحزمة: ui_kit/qt_translations يبحث عن qtbase_ar.qm في مسار ترجمات الحزمة
       # ثم في resources/translations. بناء Nuitka لا ينسخ مجلد ترجمات PySide6،
-      # وبيتا ٤٣ خرجت بلا أي ملف .qm. بدون هذه الخطوة تعود النصوص إنجليزية بهدوء.
-      - name: Copy the Qt Arabic translation into the bundle resources
+      # وبيتا ٤٣ خرجت بلا أي ملف .qm. الملف محفوظ كأصل في المستودع، والبحث في
+      # مسارات PySide6 احتياطي فقط لو الأصل اختفى.
+      - name: Stage the Qt Arabic translation for the bundle
         shell: pwsh
         run: |
+          $staged = "src/resources/translations/qtbase_ar.qm"
+          if (Test-Path -LiteralPath $staged) {
+            $info = Get-Item -LiteralPath $staged
+            if ($info.Length -lt 1024) {
+              Write-Error "the repository copy of qtbase_ar.qm looks empty: $($info.Length) bytes"
+              exit 1
+            }
+            Write-Host "using the repository copy of qtbase_ar.qm ($($info.Length) bytes)"
+            exit 0
+          }
+          Write-Warning "the repository copy of qtbase_ar.qm is missing, falling back to the PySide6 translations"
           $purelib = (python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])").Trim()
           $candidates = @(
             (Join-Path $purelib "PySide6/Qt/translations"),
@@ -260,16 +272,12 @@ jobs:
             if (Test-Path -LiteralPath $candidate) { $source = $candidate; break }
           }
           if (-not $source) {
-            Write-Error "qtbase_ar.qm was not found in the build environment, so Qt texts would stay English"
-            exit 1
+            Write-Warning "qtbase_ar.qm was not found anywhere, so the post-build check will fail"
+            exit 0
           }
           New-Item -ItemType Directory -Force "src/resources/translations" | Out-Null
-          Copy-Item -LiteralPath $source "src/resources/translations/qtbase_ar.qm" -Force
-          $info = Get-Item -LiteralPath "src/resources/translations/qtbase_ar.qm"
-          if ($info.Length -lt 1024) {
-            Write-Error "qtbase_ar.qm looks empty: $($info.Length) bytes"
-            exit 1
-          }
+          Copy-Item -LiteralPath $source $staged -Force
+          $info = Get-Item -LiteralPath $staged
           Write-Host "qtbase_ar.qm copied from $source ($($info.Length) bytes)"
 
       - name: Write relay key files
