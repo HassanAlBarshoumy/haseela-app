@@ -22,7 +22,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # حارس عقد build.yml بيتشغّل **هنا كمان**، مش في ci-sharded بس. ci-sharded
+  # عايش جوه نداء من build.yml، فنسخة كاملة من build.yml بتاع المستودع الخاص
+  # (بلا نداء ci-sharded) عمرها ما بتشغّله — يعني الحارس محروس بالحاجة اللي
+  # بيحرسها. ci.yml بيتشغّل على push لـmain وfix/**، فالحارس بيلقط النسخ الوحش
+  # عند الدفع، قبل أي بناء وقبل صرف دقائق الـrunner.
+  build-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out harness repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install PyYAML for the structural part of the check
+        run: python3 -m pip install --quiet pyyaml
+
+      - name: build.yml keeps the third_party bundle and the publish path
+        run: python3 .github/scripts/check_build_contract.py
+
   test:
+    needs: build-contract
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
