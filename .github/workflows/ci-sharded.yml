@@ -50,14 +50,24 @@ on:
         required: false
         type: string
         default: "no"
+  # أي دفع على فرع بالبادئات دي في هذا المستودع يشغّل البوابة على الفرع اللي
+  # بنفس الاسم في المستودع الخاص. الـdispatch اليدوي مش متاح، فالدفع هنا هو
+  # الطريق الوحيد لتشغيل تلقائي. التفاصيل في docs/ci-triggers.md.
   push:
-    branches: ["main"]
+    branches:
+      - main
+      - "fix/**"
+      - "feat/**"
+      - "chore/**"
+      - "typing/**"
+      - "test/**"
+      - "bok/**"
 
 permissions:
   contents: read
 
 concurrency:
-  group: private-tests-sharded-${{ inputs.ref || 'main' }}
+  group: private-tests-sharded-${{ inputs.ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -77,12 +87,39 @@ jobs:
 
       # The private source is fetched into a temporary subdirectory of the
       # runner workspace. It is never committed here and never uploaded.
+      # لا fallback صامت إلى main: لو الفرع المطلوب مش موجود في المستودع
+      # الخاص، الشارد بيفشل بصوت عالي بدل ما يجرّب مكانه main ويوهم الوكيل
+      # إن فرعه اتفحص.
+      - name: Verify the private ref exists
+        id: private-ref
+        shell: bash
+        env:
+          REQUESTED_REF: ${{ inputs.ref || github.ref_name }}
+          CI_TOKEN: ${{ secrets.CI_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${REQUESTED_REF}" ]; then
+            echo "::error::مرجع خاص فاضي: مفيش inputs.ref ولا github.ref_name"
+            exit 1
+          fi
+          branch_code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${CI_TOKEN}" \
+            "https://api.github.com/repos/HassanAlBarshoumy/haseela/branches/${REQUESTED_REF}" || echo 000)
+          commit_code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${CI_TOKEN}" \
+            "https://api.github.com/repos/HassanAlBarshoumy/haseela/commits/${REQUESTED_REF}" || echo 000)
+          if [ "${branch_code}" != "200" ] && [ "${commit_code}" != "200" ]; then
+            echo "::error::المرجع '${REQUESTED_REF}' مش موجود في المستودع الخاص (فرع=${branch_code}، commit=${commit_code}). الشرط: الفرع يكون بنفس الاسم على المستودعين — الخاص (haseela) والعام (haseela-app). أشهر سبب: الفرع اتدفع على الخاص بس؛ ادفعه على العام بنفس الاسم. مفيش fallback إلى main."
+            exit 1
+          fi
+          echo "ref=${REQUESTED_REF}" >> "$GITHUB_OUTPUT"
+
       - name: Check out private source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: HassanAlBarshoumy/haseela
           token: ${{ secrets.CI_PAT }}
-          ref: ${{ inputs.ref || 'main' }}
+          ref: ${{ steps.private-ref.outputs.ref }}
           path: src
           fetch-depth: 1
           persist-credentials: false
@@ -394,12 +431,39 @@ jobs:
       - name: Check out harness repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
+      # لا fallback صامت إلى main: لو الفرع المطلوب مش موجود في المستودع
+      # الخاص، الشارد بيفشل بصوت عالي بدل ما يجرّب مكانه main ويوهم الوكيل
+      # إن فرعه اتفحص.
+      - name: Verify the private ref exists
+        id: private-ref
+        shell: bash
+        env:
+          REQUESTED_REF: ${{ inputs.ref || github.ref_name }}
+          CI_TOKEN: ${{ secrets.CI_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${REQUESTED_REF}" ]; then
+            echo "::error::مرجع خاص فاضي: مفيش inputs.ref ولا github.ref_name"
+            exit 1
+          fi
+          branch_code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${CI_TOKEN}" \
+            "https://api.github.com/repos/HassanAlBarshoumy/haseela/branches/${REQUESTED_REF}" || echo 000)
+          commit_code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${CI_TOKEN}" \
+            "https://api.github.com/repos/HassanAlBarshoumy/haseela/commits/${REQUESTED_REF}" || echo 000)
+          if [ "${branch_code}" != "200" ] && [ "${commit_code}" != "200" ]; then
+            echo "::error::المرجع '${REQUESTED_REF}' مش موجود في المستودع الخاص (فرع=${branch_code}، commit=${commit_code}). الشرط: الفرع يكون بنفس الاسم على المستودعين — الخاص (haseela) والعام (haseela-app). أشهر سبب: الفرع اتدفع على الخاص بس؛ ادفعه على العام بنفس الاسم. مفيش fallback إلى main."
+            exit 1
+          fi
+          echo "ref=${REQUESTED_REF}" >> "$GITHUB_OUTPUT"
+
       - name: Check out private source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: HassanAlBarshoumy/haseela
           token: ${{ secrets.CI_PAT }}
-          ref: ${{ inputs.ref || 'main' }}
+          ref: ${{ steps.private-ref.outputs.ref }}
           path: src
           fetch-depth: 1
           persist-credentials: false
@@ -495,12 +559,39 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
+      # لا fallback صامت إلى main: لو الفرع المطلوب مش موجود في المستودع
+      # الخاص، الشارد بيفشل بصوت عالي بدل ما يجرّب مكانه main ويوهم الوكيل
+      # إن فرعه اتفحص.
+      - name: Verify the private ref exists
+        id: private-ref
+        shell: bash
+        env:
+          REQUESTED_REF: ${{ inputs.ref || github.ref_name }}
+          CI_TOKEN: ${{ secrets.CI_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${REQUESTED_REF}" ]; then
+            echo "::error::مرجع خاص فاضي: مفيش inputs.ref ولا github.ref_name"
+            exit 1
+          fi
+          branch_code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${CI_TOKEN}" \
+            "https://api.github.com/repos/HassanAlBarshoumy/haseela/branches/${REQUESTED_REF}" || echo 000)
+          commit_code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${CI_TOKEN}" \
+            "https://api.github.com/repos/HassanAlBarshoumy/haseela/commits/${REQUESTED_REF}" || echo 000)
+          if [ "${branch_code}" != "200" ] && [ "${commit_code}" != "200" ]; then
+            echo "::error::المرجع '${REQUESTED_REF}' مش موجود في المستودع الخاص (فرع=${branch_code}، commit=${commit_code}). الشرط: الفرع يكون بنفس الاسم على المستودعين — الخاص (haseela) والعام (haseela-app). أشهر سبب: الفرع اتدفع على الخاص بس؛ ادفعه على العام بنفس الاسم. مفيش fallback إلى main."
+            exit 1
+          fi
+          echo "ref=${REQUESTED_REF}" >> "$GITHUB_OUTPUT"
+
       - name: Check out private source (for the expected total only)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: HassanAlBarshoumy/haseela
           token: ${{ secrets.CI_PAT }}
-          ref: ${{ inputs.ref || 'main' }}
+          ref: ${{ steps.private-ref.outputs.ref }}
           path: src
           fetch-depth: 1
           persist-credentials: false
@@ -605,12 +696,39 @@ jobs:
       - name: Check out harness repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
+      # لا fallback صامت إلى main: لو الفرع المطلوب مش موجود في المستودع
+      # الخاص، الشارد بيفشل بصوت عالي بدل ما يجرّب مكانه main ويوهم الوكيل
+      # إن فرعه اتفحص.
+      - name: Verify the private ref exists
+        id: private-ref
+        shell: bash
+        env:
+          REQUESTED_REF: ${{ inputs.ref || github.ref_name }}
+          CI_TOKEN: ${{ secrets.CI_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${REQUESTED_REF}" ]; then
+            echo "::error::مرجع خاص فاضي: مفيش inputs.ref ولا github.ref_name"
+            exit 1
+          fi
+          branch_code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${CI_TOKEN}" \
+            "https://api.github.com/repos/HassanAlBarshoumy/haseela/branches/${REQUESTED_REF}" || echo 000)
+          commit_code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${CI_TOKEN}" \
+            "https://api.github.com/repos/HassanAlBarshoumy/haseela/commits/${REQUESTED_REF}" || echo 000)
+          if [ "${branch_code}" != "200" ] && [ "${commit_code}" != "200" ]; then
+            echo "::error::المرجع '${REQUESTED_REF}' مش موجود في المستودع الخاص (فرع=${branch_code}، commit=${commit_code}). الشرط: الفرع يكون بنفس الاسم على المستودعين — الخاص (haseela) والعام (haseela-app). أشهر سبب: الفرع اتدفع على الخاص بس؛ ادفعه على العام بنفس الاسم. مفيش fallback إلى main."
+            exit 1
+          fi
+          echo "ref=${REQUESTED_REF}" >> "$GITHUB_OUTPUT"
+
       - name: Check out private source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: HassanAlBarshoumy/haseela
           token: ${{ secrets.CI_PAT }}
-          ref: ${{ inputs.ref || 'main' }}
+          ref: ${{ steps.private-ref.outputs.ref }}
           path: src
           fetch-depth: 1
           persist-credentials: false
