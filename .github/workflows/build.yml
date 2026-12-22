@@ -240,6 +240,38 @@ jobs:
 
       # مفتاح وسيط تقارير الأخطاء يُكتب في ملف غير متعقَّب قبل البناء ويُحذف بعده،
       # فلا يظهر في git ولا في أي سجل. غياب السر لا يفشل البناء، بل يعطّل التقارير.
+      # نصوص Qt القياسية مثل قوائم السياق وأزرار الحوارات تحتاج ملف الترجمة داخل
+      # الحزمة: ui_kit/qt_translations يبحث عن qtbase_ar.qm في مسار ترجمات الحزمة
+      # ثم في resources/translations. بناء Nuitka لا ينسخ مجلد ترجمات PySide6،
+      # وبيتا ٤٣ خرجت بلا أي ملف .qm. بدون هذه الخطوة تعود النصوص إنجليزية بهدوء.
+      - name: Copy the Qt Arabic translation into the bundle resources
+        shell: pwsh
+        run: |
+          $purelib = (python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])").Trim()
+          $candidates = @(
+            (Join-Path $purelib "PySide6/Qt/translations"),
+            (Join-Path $purelib "PySide6/translations"),
+            "src/venv/Lib/site-packages/PySide6/Qt/translations",
+            "src/venv/Lib/site-packages/PySide6/translations"
+          )
+          $source = $null
+          foreach ($dir in $candidates) {
+            $candidate = Join-Path $dir "qtbase_ar.qm"
+            if (Test-Path -LiteralPath $candidate) { $source = $candidate; break }
+          }
+          if (-not $source) {
+            Write-Error "qtbase_ar.qm was not found in the build environment, so Qt texts would stay English"
+            exit 1
+          }
+          New-Item -ItemType Directory -Force "src/resources/translations" | Out-Null
+          Copy-Item -LiteralPath $source "src/resources/translations/qtbase_ar.qm" -Force
+          $info = Get-Item -LiteralPath "src/resources/translations/qtbase_ar.qm"
+          if ($info.Length -lt 1024) {
+            Write-Error "qtbase_ar.qm looks empty: $($info.Length) bytes"
+            exit 1
+          }
+          Write-Host "qtbase_ar.qm copied from $source ($($info.Length) bytes)"
+
       - name: Write relay key files
         shell: pwsh
         env:
@@ -733,6 +765,23 @@ jobs:
             Write-Error "installer was not produced"
             exit 1
           }
+
+      # الحارس على عيب بيتا ٤٣: الحزمة خرجت بلا أي ملف .qm فعادت نصوص Qt إنجليزية.
+      # الفحص يفشل البناء لو الملف مش جوه الحزمة، بدل ما يعدّي بصمت.
+      - name: Verify the Qt Arabic translation is inside the bundle
+        shell: pwsh
+        run: |
+          $bundled = "src/dist/main.dist/resources/translations/qtbase_ar.qm"
+          if (-not (Test-Path -LiteralPath $bundled)) {
+            Write-Error "qtbase_ar.qm is missing from the bundle at $bundled"
+            exit 1
+          }
+          $info = Get-Item -LiteralPath $bundled
+          if ($info.Length -lt 1024) {
+            Write-Error "bundled qtbase_ar.qm looks empty: $($info.Length) bytes"
+            exit 1
+          }
+          Write-Host "bundled qtbase_ar.qm: $($info.Length) bytes"
 
       - name: Zip portable distribution folder
         shell: pwsh
