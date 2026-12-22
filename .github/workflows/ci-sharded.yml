@@ -316,15 +316,50 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
 
-      # مخرجات بوابة الأنواع كاملة كأرتيفاكت. السجل العام بيمشي بـ``--tb=no``
-      # عشان ما يسربش كود خاص، فبيقول «mypy errors:» وبس — وكل تحقيق يبدأ من
-      # الصفر. الأرتيفاكت مش سجل عام (محتاج تسجيل دخول)، فبيدي الأخطاء كاملة.
-      - name: Keep the mypy gate output
+      # مخرجات بوابة الأنواع: مسارات كود خاص، فبتتشفّر قبل الرفع زي
+      # ``tests-private.yml`` بالظبط. الأرتيفاكت في مستودع عام — أي حساب عنده
+      # قراءة ينزّله — فالنص الصريح ما بيطلعش من الـrunner.
+      - name: Import report encryption key
+        if: always()
+        shell: bash
+        run: |
+          gpg --batch --import <<'PUBKEY'
+          -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+          mDMEaxG6dRYJKwYBBAHaRw8BAQdAefJMLAIdHsK7Va0zk+/RrzmePgsUf+JEQKpR
+          CPP6S6u0LmdpdG5leHVzLXJlcG9ydC1jaSA8Z2l0bmV4dXMtcmVwb3J0QGxvY2Fs
+          aG9zdD6IkAQTFggAOBYhBImISaCHUgwMmP1a1tXOSx/0R5A/BQJrEbp1AhsjBQsJ
+          CAcCBhUKCQgLAgQWAgMBAh4BAheAAAoJENXOSx/0R5A/OgkA/2neKwMNYnRwpvfU
+          MaJP6NdsOgQSUq776avG1ig6NdOYAQD66WqMDeZEYJe7l3hrA2YZPAw3rynGobhO
+          sPEQ4kSqD7g4BGsRunUSCisGAQQBl1UBBQEBB0BG/kP4SZEW6kTay9sGFvbcFpUc
+          Y5X1MTviCQQpgiEjewMBCAeIeAQYFggAIBYhBImISaCHUgwMmP1a1tXOSx/0R5A/
+          BQJrEbp1AhsMAAoJENXOSx/0R5A/jSgBANuzLUkgmvrEwwDkHO6F4/6BbwmGx/tS
+          vXtYayIAw7zDAQDK7V+vNekYIJfzZCYoj2+0gzYLdhNL7lmptFEInhQ8Bg==
+          =RkYx
+          -----END PGP PUBLIC KEY BLOCK-----
+          PUBKEY
+
+      - name: Encrypt the mypy gate output and drop the plaintext
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          if [ ! -f mypy-gate.txt ]; then
+            echo "no mypy gate output on this shard"
+            exit 0
+          fi
+          gpg --batch --yes --trust-model always \
+            --recipient 898849A087520C0C98FD5AD6D5CE4B1FF447903F \
+            --output mypy-gate.txt.gpg --encrypt mypy-gate.txt
+          shred -u mypy-gate.txt 2>/dev/null || rm -f mypy-gate.txt
+          echo "mypy gate output encrypted ($(wc -c < mypy-gate.txt.gpg) bytes); plaintext removed"
+
+      - name: Keep the encrypted mypy gate output
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: mypy-gate-${{ matrix.shard }}
-          path: ${{ runner.temp }}/mypy-gate.txt
+          path: ${{ runner.temp }}/mypy-gate.txt.gpg
           if-no-files-found: ignore
           retention-days: 14
 
