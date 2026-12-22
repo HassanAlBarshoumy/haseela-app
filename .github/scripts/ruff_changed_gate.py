@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -42,8 +43,17 @@ REPORTED_TOTAL = re.compile(r"^Found (\d+) error")
 SKIP_PREFIXES = ("third_party/",)
 
 
+# مسار git الكامل: `S607` بيمنع تشغيل برنامج بمسار جزئي، والمسار الجزئي بيتحل
+# من PATH اللي مش مضمون في الرانر. لو git مش موجود، الفحص بيفشل بصوت عالي.
+GIT = shutil.which("git")
+
+
 def _git(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    if GIT is None:
+        print("git مش موجود على الرانر — مش ممكن مقارنة الفرع بـmain")
+        raise SystemExit(1)
+    # noqa: S603 — الوسائط أسماء ملفات من `git diff` جوّه المستودع، مش مدخل خارجي.
+    return subprocess.run([GIT, *args], capture_output=True, text=True, check=False)  # noqa: S603
 
 
 def _normalise(path: str) -> str:
@@ -59,7 +69,8 @@ def _ruff_codes(paths: list[str]) -> dict[str, list[str]]:
     """
     if not paths:
         return {}
-    result = subprocess.run(
+    # noqa: S603 — الوسائط مسارات من `git diff`، والتشغيل بـsys.executable مش بمسار جزئي.
+    result = subprocess.run(  # noqa: S603
         [sys.executable, "-m", "ruff", "check", "--config", CONFIG, "--output-format", "concise", *paths],
         capture_output=True,
         text=True,
@@ -79,7 +90,7 @@ def _ruff_codes(paths: list[str]) -> dict[str, list[str]]:
         parsed += 1
         found.setdefault(_normalise(match.group("path")), []).append(match.group("code"))
     if parsed != reported:
-        print("تعذّر قراءة مخرجات ruff كاملة: اتقرأ %d سطر وruff قال %d" % (parsed, reported))
+        print(f"تعذّر قراءة مخرجات ruff كاملة: اتقرأ {parsed} سطر وruff قال {reported}")
         raise SystemExit(1)
     return found
 
@@ -87,7 +98,7 @@ def _ruff_codes(paths: list[str]) -> dict[str, list[str]]:
 def _changed_files() -> list[str]:
     diff = _git("diff", "--name-only", BASE, "HEAD", "--", "*.py")
     if diff.returncode != 0:
-        print("تعذّر حساب الملفات المتغيّرة مقابل %s: %s" % (BASE, diff.stderr.strip()))
+        print(f"تعذّر حساب الملفات المتغيّرة مقابل {BASE}: {diff.stderr.strip()}")
         raise SystemExit(1)
     files = []
     for name in diff.stdout.split():
@@ -101,7 +112,7 @@ def _require_base() -> None:
     """الـref الأساسي لازم يكون موجود؛ غيابه فشل بصوت عالي مش مقارنة مع صفر."""
     probe = _git("rev-parse", "--verify", BASE + "^{commit}")
     if probe.returncode != 0:
-        print("تعذّر الوصول إلى %s: %s" % (BASE, probe.stderr.strip() or "مفيش مرجع"))
+        print(f"تعذّر الوصول إلى {BASE}: {probe.stderr.strip() or 'مفيش مرجع'}")
         raise SystemExit(1)
 
 
@@ -115,15 +126,15 @@ def _base_blob(path: str) -> bytes | None:
     """
     listed = _git("ls-tree", "-r", "--name-only", BASE, "--", path)
     if listed.returncode != 0:
-        print("تعذّر قراءة شجرة %s: %s" % (BASE, listed.stderr.strip() or "فشل ls-tree"))
+        print(f"تعذّر قراءة شجرة {BASE}: {listed.stderr.strip() or 'فشل ls-tree'}")
         raise SystemExit(1)
     if not listed.stdout.strip():
         return None
-    shown = subprocess.run(["git", "show", "%s:%s" % (BASE, path)], capture_output=True, check=False)
+    # noqa: S603 — الوسيط مسار نسبي جه من `git diff`، مش مدخل خارجي.
+    shown = subprocess.run([GIT or "git", "show", f"{BASE}:{path}"], capture_output=True, check=False)  # noqa: S603
     if shown.returncode != 0:
         print(
-            "تعذّر قراءة نسخة %s من %s: %s"
-            % (Path(path).name, BASE, shown.stderr.decode("utf-8", "replace").strip())
+            f"تعذّر قراءة نسخة {Path(path).name} من {BASE}: {shown.stderr.decode('utf-8', 'replace').strip()}"
         )
         raise SystemExit(1)
     return shown.stdout
@@ -141,7 +152,7 @@ def _base_findings(files: list[str], scratch: Path) -> tuple[dict[str, list[str]
         if blob is None:
             new_files.append(name)
             continue
-        target = scratch / ("%04d_%s" % (index, Path(name).name))
+        target = scratch / f"{index:04d}_{Path(name).name}"
         target.write_bytes(blob)
         mapping[_normalise(str(target))] = name
     found = _ruff_codes(list(mapping))
@@ -162,7 +173,7 @@ IMPORT_SKIP_PREFIXES = ("tests/", "scripts/", "third_party/")
 
 def _module_name(path: str) -> str:
     """مسار ملف ← اسم موديول قابل للاستيراد (ui/windows/update.py ← ui.windows.update)."""
-    stem = path[: -len(".py")] if path.endswith(".py") else path
+    stem = path.removesuffix(".py")
     parts = [part for part in stem.split("/") if part]
     if parts and parts[-1] == "__init__":
         parts = parts[:-1]
@@ -202,7 +213,8 @@ def _import_problems(files: list[str]) -> list[tuple[str, str, str]]:
         if not module:
             continue
         try:
-            run = subprocess.run(
+            # noqa: S603 — اسم الموديول جه من مسار في `git diff`، مش مدخل خارجي.
+            run = subprocess.run(  # noqa: S603
                 [sys.executable, "-c", "import importlib, sys; importlib.import_module(sys.argv[1])", module],
                 capture_output=True,
                 text=True,
@@ -210,7 +222,7 @@ def _import_problems(files: list[str]) -> list[tuple[str, str, str]]:
                 check=False,
             )
         except subprocess.TimeoutExpired:
-            problems.append((module, "Timeout", "أكتر من %d ثانية" % IMPORT_TIMEOUT_SECONDS))
+            problems.append((module, "Timeout", f"أكتر من {IMPORT_TIMEOUT_SECONDS} ثانية"))
             continue
         if run.returncode == 0:
             continue
@@ -224,7 +236,7 @@ def _import_problems(files: list[str]) -> list[tuple[str, str, str]]:
 def main() -> int:
     _require_base()
     files = _changed_files()
-    print("ملفات بايثون المتغيّرة: %d" % len(files))
+    print(f"ملفات بايثون المتغيّرة: {len(files)}")
     if not files:
         print("بوابة ruff للمتغيّر: PASS (مفيش ملفات بايثون اتغيّرت)")
         return 0
@@ -246,22 +258,20 @@ def main() -> int:
         if len(live_codes) > before:
             regressions.append((name, before, len(live_codes), live_codes))
 
-    print("ملفات جديدة: %d | ملفات زادت مخالفاتها: %d" % (len(new_files), len(regressions)))
+    print(f"ملفات جديدة: {len(new_files)} | ملفات زادت مخالفاتها: {len(regressions)}")
 
     failed = False
     if dirty_new:
         failed = True
         for name, codes in dirty_new:
             print(
-                "ملف جديد مش نضيف: %s — %d مخالفة (%s)"
-                % (Path(name).name, len(codes), ", ".join(sorted(set(codes))))
+                f"ملف جديد مش نضيف: {Path(name).name} — {len(codes)} مخالفة ({', '.join(sorted(set(codes)))})"
             )
     if regressions:
         failed = True
         for name, before, after, codes in regressions:
             print(
-                "زادت المخالفات: %s — كان %d، بقى %d (%s)"
-                % (Path(name).name, before, after, ", ".join(sorted(set(codes))))
+                f"زادت المخالفات: {Path(name).name} — كان {before}، بقى {after} ({', '.join(sorted(set(codes)))})"
             )
     if failed:
         print("بوابة ruff للمتغيّر: FAIL — صلّح الملف في الفرع. مفيش --fix في الـCI.")
@@ -271,12 +281,12 @@ def main() -> int:
     imports = _import_problems(files)
     if imports:
         for module, kind, detail in imports:
-            shown = detail if detail.startswith(kind) else "%s: %s" % (kind, detail)
-            print("استيراد فاشل: %s — %s" % (module, shown))
+            shown = detail if detail.startswith(kind) else f"{kind}: {detail}"
+            print(f"استيراد فاشل: {module} — {shown}")
         print("فحص الاستيراد: FAIL — الملف بيتفشّل عند الاستيراد (مش عند التشغيل).")
         return 1
     checked = len([f for f in files if f.endswith(".py") and not f.startswith(IMPORT_SKIP_PREFIXES)])
-    print("فحص الاستيراد: PASS (%d موديول)" % checked)
+    print(f"فحص الاستيراد: PASS ({checked} موديول)")
     return 0
 
 
