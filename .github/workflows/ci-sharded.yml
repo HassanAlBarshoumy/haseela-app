@@ -592,12 +592,35 @@ jobs:
               sys.exit(1)
           print("RESULT: PASS (every baseline entry matches a collected test)")
 
+  # عقد `build.yml`: الحارس اللي بيمنع نسخة المستودع الخاص إنها تمسح
+  # `third_party` أو مسار النشر. فيه نسخة تانية من نفس الـworkflow في `haseela`
+  # مفيهاش الفلاج ولا النشر، وطريقة المزامنة المكتوبة هي «انقل التغييرات من
+  # الخاص للعام» — فأي نسخ كامل للملف بيمسح الإصلاح بصمت. الحارس ده بيقرا
+  # `.github/workflows/build.yml` في المستودع العام نفسه، فبيفشل في البوابة
+  # بدل ما يوصل للسوق.
+  build-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out harness repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: build.yml keeps the third_party bundle and the publish path
+        run: python3 .github/scripts/check_build_contract.py
+
   summary:
-    needs: shard
+    needs: [shard, build-contract]
     if: always()
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
+      # حكم العقد جزء من الحكم، مش job جانبي بيتجاهله الـsummary. لو الملف
+      # فقد شرط، التشغيل كله يفشل ومش بيتقال PASS.
+      - name: The build.yml contract must hold
+        if: ${{ needs.build-contract.result != 'success' }}
+        run: |
+          Write-Error "عقد build.yml مكسور (build-contract: ${{ needs.build-contract.result }}) — شوف تفاصيل الـjob. البناء والنشر في المستودع العام، ونسخة المستودع الخاص مش صالحة."
+          exit 1
       # لا fallback صامت إلى main: لو الفرع المطلوب مش موجود في المستودع
       # الخاص، الشارد بيفشل بصوت عالي بدل ما يجرّب مكانه main ويوهم الوكيل
       # إن فرعه اتفحص.
