@@ -15,6 +15,12 @@
 
 بيتنادى من ``.github/workflows/ci-sharded.yml`` جوه ``src`` بعد
 ``git fetch --depth=1 origin main``.
+
+**حدود الفحص (اقرأها قبل ما تعتمد عليه):** الاستيراد بيتنفّذ في نفس بيئة
+المشروع، فأي موديول **مستورد من ملف تاني** فيه الخطأ بيتمسك كمان — وده مقصود.
+**لكن الاستيراد المتأخر (جوّه دالة) مش بيتمسك:** لو `import` أو استخدام اسم
+جديد جوه دالة، الفحص مش بيشوفه لحد ما الدالة تتشغّل. البوابة دي بتغطي أخطاء
+**وقت الاستيراد** بس — مش تشغيل التطبيق.
 """
 
 from __future__ import annotations
@@ -142,6 +148,79 @@ def _base_findings(files: list[str], scratch: Path) -> tuple[dict[str, list[str]
     return {mapping[key]: codes for key, codes in found.items()}, new_files
 
 
+
+# ─────────────── فحص الاستيراد: التنميط والـlint مش بيشغّلوا الكود ───────────────
+#
+# ملف زي `book_search.py` كان فيه `_worker: "BookSearchWorker | None"` والاسم
+# معرّف بعده بـ٣٨٠ سطر. `ruff --fix` بيشيل التنصيص، والملف بيرمي `NameError`
+# عند الاستيراد — و`ruff check` نفسه ما بيقولش حاجة. الفحص هنا بيستورد كل ملف
+# الفرع غيّره في عملية منفصلة، فبيلقط أخطاء وقت الاستيراد اللي محدش شايفها.
+
+IMPORT_TIMEOUT_SECONDS = 60
+IMPORT_SKIP_PREFIXES = ("tests/", "scripts/", "third_party/")
+
+
+def _module_name(path: str) -> str:
+    """مسار ملف ← اسم موديول قابل للاستيراد (ui/windows/update.py ← ui.windows.update)."""
+    stem = path[: -len(".py")] if path.endswith(".py") else path
+    parts = [part for part in stem.split("/") if part]
+    if parts and parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts)
+
+
+def _external_missing_module(stderr: str) -> str | None:
+    """اسم موديول ناقص من برّه المشروع، أو None لو النقص في كودنا.
+
+    اعتمادية خارجية مش متثبتة مش عيب في الفرع؛ النقص في موديول من ملفاتنا عيب.
+    """
+    match = re.search(r"No module named '([^']+)'", stderr)
+    if match is None:
+        return None
+    top = match.group(1).split(".")[0]
+    if Path(top + ".py").is_file() or Path(top).is_dir():
+        return None
+    return top
+
+
+def _exception_name(stderr: str) -> str:
+    """اسم آخر استثناء في التتبّع، للرسالة المختصرة."""
+    for line in reversed(stderr.strip().splitlines()):
+        match = re.match(r"^([A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt)):", line.strip())
+        if match is not None:
+            return match.group(1)
+    return "فشل"
+
+
+def _import_problems(files: list[str]) -> list[tuple[str, str, str]]:
+    """(الموديول، نوع الخطأ، سطر مختصر) لكل ملف فشل استيراده."""
+    problems: list[tuple[str, str, str]] = []
+    for path in files:
+        if not path.endswith(".py") or path.startswith(IMPORT_SKIP_PREFIXES):
+            continue
+        module = _module_name(path)
+        if not module:
+            continue
+        try:
+            run = subprocess.run(
+                [sys.executable, "-c", "import importlib, sys; importlib.import_module(sys.argv[1])", module],
+                capture_output=True,
+                text=True,
+                timeout=IMPORT_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            problems.append((module, "Timeout", "أكتر من %d ثانية" % IMPORT_TIMEOUT_SECONDS))
+            continue
+        if run.returncode == 0:
+            continue
+        if _external_missing_module(run.stderr) is not None:
+            continue
+        tail = [line for line in run.stderr.strip().splitlines() if line.strip()]
+        problems.append((module, _exception_name(run.stderr), tail[-1][:160] if tail else ""))
+    return problems
+
+
 def main() -> int:
     _require_base()
     files = _changed_files()
@@ -188,6 +267,16 @@ def main() -> int:
         print("بوابة ruff للمتغيّر: FAIL — صلّح الملف في الفرع. مفيش --fix في الـCI.")
         return 1
     print("بوابة ruff للمتغيّر: PASS")
+
+    imports = _import_problems(files)
+    if imports:
+        for module, kind, detail in imports:
+            shown = detail if detail.startswith(kind) else "%s: %s" % (kind, detail)
+            print("استيراد فاشل: %s — %s" % (module, shown))
+        print("فحص الاستيراد: FAIL — الملف بيتفشّل عند الاستيراد (مش عند التشغيل).")
+        return 1
+    checked = len([f for f in files if f.endswith(".py") and not f.startswith(IMPORT_SKIP_PREFIXES)])
+    print("فحص الاستيراد: PASS (%d موديول)" % checked)
     return 0
 
 
