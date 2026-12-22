@@ -777,9 +777,16 @@ jobs:
       # يبقى رهينة تنظيف شكلي.
       # السكربت بيطبع اسم الملف والعددين والأكواد بس، من غير مسارات: السجل هنا عام.
       # مفيش --fix: الإصلاح شغل صاحب الفرع.
+      # الـcheckout الخاص بيتعمل بـpersist-credentials: false، فـ`git fetch origin main`
+      # بيفشل بـ"Needed a single revision". الـfetch هنا بيتحقق بتوكن الـCI نفسه
+      # (القيمة بتتمسح من اللوج)، وبيفشل بصوت عالي لو التوكن ناقص.
       - name: Changed python files must not get worse (ruff)
         shell: pwsh
         working-directory: src
+        env:
+          CI_TOKEN: ${{ secrets.CI_PAT }}
         run: |
-          git fetch --depth=1 --no-tags origin "+refs/heads/main:refs/remotes/origin/main" 2>&1 | Out-Null
+          if (-not $env:CI_TOKEN) { throw "CI_PAT مش متاح: مش ممكن أجيب main للمقارنة" }
+          git fetch --depth=1 --no-tags "https://x-access-token:$env:CI_TOKEN@github.com/HassanAlBarshoumy/haseela.git" "+refs/heads/main:refs/remotes/origin/main"
+          if ($LASTEXITCODE -ne 0) { throw "تعذّر جلب main للمقارنة" }
           python "$env:GITHUB_WORKSPACE\.github\scripts\ruff_changed_gate.py"
