@@ -180,6 +180,14 @@ def _module_name(path: str) -> str:
     return ".".join(parts)
 
 
+# TODO(ruff-gate-requirements-drift): الفرق بين حالتين مش متفرّق هنا:
+#   ١. حزمة خارجية مش في المشروع خالص ← بتتخطّى (صح).
+#   ٢. حزمة موجودة في requirements-dev.txt ومش متثبتة في الـCI ← بتتخطّى كمان،
+#      وده عيب في الرقم مش في الفرع، ولازم يفشل.
+# القرار مؤجّل بطلب من صاحب المشروع. لو اتعمل: الفحص بيقرا requirements-dev.txt
+# ويقارن — الاسم موجود هناك ⇒ ModuleNotFoundError يبقى فشل مش تخطّي.
+
+
 def _external_missing_module(stderr: str) -> str | None:
     """اسم موديول ناقص من برّه المشروع، أو None لو النقص في كودنا.
 
