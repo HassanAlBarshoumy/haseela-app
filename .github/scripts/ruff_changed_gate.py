@@ -27,8 +27,12 @@ from pathlib import Path
 
 BASE = "origin/main"
 CONFIG = "pyproject.toml"
-# سطر من مخرجات ``--output-format concise``: ``<path>:<line>:<col>: <CODE> <text>``
-FINDING = re.compile(r":\d+:\d+: ([A-Z]+[0-9]+)")
+# سطر من مخرجات ``--output-format concise``: ``<path>:<line>:<col>: <CODE> <text>``.
+# المسار بيتقري بمطابقة غير جشعة لحد ``:<رقم>:<رقم>:`` — على ويندوز المسار نفسه
+# فيه ``:`` (``C:\...``)، فالتقسيم على أول ``:`` بيرجّع "C" وبيضيّع الملف.
+FINDING = re.compile(r"^(?P<path>.+?):\d+:\d+: (?P<code>[A-Z]+[0-9]+)")
+# عدّ ruff نفسه في آخر المخرجات؛ بيستخدم كتحقق إن كل سطر اتقري.
+REPORTED_TOTAL = re.compile(r"^Found (\d+) error")
 SKIP_PREFIXES = ("third_party/",)
 
 
@@ -36,8 +40,17 @@ def _git(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], capture_output=True, text=True, check=False)
 
 
-def _ruff_findings(paths: list[str]) -> dict[str, list[str]]:
-    """عدد المخالفات لكل ملف بالكود، من نداء ruff واحد على المسارات المعطاة."""
+def _normalise(path: str) -> str:
+    """مقارنة المسارات موحّدة: ويندوز بيطبع backslash ولينكس slash."""
+    return path.replace("\\", "/").removeprefix("./")
+
+
+def _ruff_codes(paths: list[str]) -> dict[str, list[str]]:
+    """أكواد المخالفات لكل مسار كما طبعه ruff (مفتاح مطبَّع).
+
+    بيتحقق إن عدد الأسطر المقروءة = العدد اللي ruff نفسه قاله، عشان سطر ما
+    يضيعش في الصمت لو الشكل اتغيّر.
+    """
     if not paths:
         return {}
     result = subprocess.run(
@@ -47,12 +60,21 @@ def _ruff_findings(paths: list[str]) -> dict[str, list[str]]:
         check=False,
     )
     found: dict[str, list[str]] = {}
+    parsed = 0
+    reported = 0
     for line in result.stdout.splitlines():
-        match = FINDING.search(line)
+        total = REPORTED_TOTAL.match(line.strip())
+        if total is not None:
+            reported = int(total.group(1))
+            continue
+        match = FINDING.match(line)
         if match is None:
             continue
-        path = line.split(":", 1)[0]
-        found.setdefault(path, []).append(match.group(1))
+        parsed += 1
+        found.setdefault(_normalise(match.group("path")), []).append(match.group("code"))
+    if parsed != reported:
+        print("تعذّر قراءة مخرجات ruff كاملة: اتقرأ %d سطر وruff قال %d" % (parsed, reported))
+        raise SystemExit(1)
     return found
 
 
@@ -102,9 +124,9 @@ def _base_blob(path: str) -> bytes | None:
 
 
 def _base_findings(files: list[str], scratch: Path) -> tuple[dict[str, list[str]], list[str]]:
-    """نسخة `main` من كل ملف في مجلد مؤقت، وruff عليها بنفس الإعدادات.
+    """نسخة main من كل ملف في مجلد مؤقت، وruff عليها بنفس الإعدادات.
 
-    بيرجّع (المخالفات لكل ملف، الملفات اللي مش موجودة على `main`).
+    بيرجّع (المخالفات لكل ملف بالاسم الأصلي، الملفات اللي مش موجودة على main).
     """
     mapping: dict[str, str] = {}
     new_files: list[str] = []
@@ -115,9 +137,9 @@ def _base_findings(files: list[str], scratch: Path) -> tuple[dict[str, list[str]
             continue
         target = scratch / ("%04d_%s" % (index, Path(name).name))
         target.write_bytes(blob)
-        mapping[str(target)] = name
-    found = _ruff_findings(list(mapping))
-    return {mapping[path]: codes for path, codes in found.items()}, new_files
+        mapping[_normalise(str(target))] = name
+    found = _ruff_codes(list(mapping))
+    return {mapping[key]: codes for key, codes in found.items()}, new_files
 
 
 def main() -> int:
@@ -128,7 +150,8 @@ def main() -> int:
         print("بوابة ruff للمتغيّر: PASS (مفيش ملفات بايثون اتغيّرت)")
         return 0
 
-    live = _ruff_findings(files)
+    live_codes = _ruff_codes(files)
+    live = {name: live_codes.get(_normalise(name), []) for name in files}
     with tempfile.TemporaryDirectory() as scratch_name:
         base, new_files = _base_findings(files, Path(scratch_name))
 
