@@ -369,6 +369,7 @@ jobs:
             --include-data-dir=lib=lib `
             --include-data-dir=bin=bin `
             --include-data-dir=resources=resources `
+            --include-data-dir=third_party=third_party `
             --include-data-file=dictionary.db=dictionary.db `
             --include-data-file=NOTICE.dictionary.txt=NOTICE.dictionary.txt `
             --include-data-file=_relay_key.txt=_relay_key.txt `
@@ -572,6 +573,12 @@ jobs:
             "src/dist/main.dist/bin/HaseelaActivate.exe",
             "src/dist/main.dist/lib/UniversalSpeech/UniversalSpeech.dll",
             "src/dist/main.dist/lib/UniversalSpeech/nvdaControllerClient.dll",
+            # قراءة .bok بتحتاج third_party/ جوّه الحزمة: bok/jet.py بيضيفه
+            # لـsys.path وبيدوّر عليه جانب التنفيذي. والإشعارات دي شرط ترخيص.
+            "src/dist/main.dist/third_party/NOTICE",
+            "src/dist/main.dist/third_party/PROVENANCE.md",
+            "src/dist/main.dist/third_party/access_parser/LICENSE",
+            "src/dist/main.dist/third_party/construct/LICENSE",
             "src/dist/main.dist/resources/barq/barq.dll",
             "src/dist/main.dist/resources/barq/barq.tash",
             "src/dist/main.dist/resources/millionaire/questions.json.gz",
