@@ -316,6 +316,18 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
 
+      # مخرجات بوابة الأنواع كاملة كأرتيفاكت. السجل العام بيمشي بـ``--tb=no``
+      # عشان ما يسربش كود خاص، فبيقول «mypy errors:» وبس — وكل تحقيق يبدأ من
+      # الصفر. الأرتيفاكت مش سجل عام (محتاج تسجيل دخول)، فبيدي الأخطاء كاملة.
+      - name: Keep the mypy gate output
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mypy-gate-${{ matrix.shard }}
+          path: ${{ runner.temp }}/mypy-gate.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
       # The suite is not green on main: a handful of files fail on this runner for
       # environment reasons. The release gate therefore compares against the known
       # list instead of demanding success, and fails on any file that is not on it.
