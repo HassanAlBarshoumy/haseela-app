@@ -1,0 +1,56 @@
+name: Pre-merge checks
+
+# فحص قبل الدمج على الـPRs، **بلا أي سر وبلا المصدر الخاص**.
+#
+# الفحص اللي ينفع على المستودع العام وحده هو عقد `build.yml`: الملف ده محتوى
+# العام نفسه، و`check_build_contract.py` بيقراه من نفس الشيك أوت. أي فحص على
+# كود التطبيق محتاج `CI_PAT` ومحتاج المصدر الخاص، فمكانه `ci-sharded.yml`
+# و`ci.yml` — ومش هنا، عن قصد: لو حطينا سر في workflow بيشتغل على
+# `pull_request`، أي fork ممكن يوصله.
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: premerge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out harness repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install PyYAML for the structural part of the check
+        run: python3 -m pip install --quiet pyyaml
+
+      - name: build.yml keeps the third_party bundle and the publish path
+        run: python3 .github/scripts/check_build_contract.py
+
+      - name: Every workflow file is valid YAML
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import sys
+
+          import yaml
+
+          broken = []
+          for path in sorted(pathlib.Path(".github/workflows").glob("*.yml")):
+              try:
+                  yaml.safe_load(path.read_text(encoding="utf-8"))
+              except Exception as error:  # noqa: BLE001 - أي خطأ YAML معناه ملف مكسور
+                  broken.append(f"{path}: {error}")
+          if broken:
+              print("FAIL: ملفات workflow مش YAML صالح:")
+              for line in broken:
+                  print(f"  - {line}")
+              sys.exit(1)
+          print("PASS: كل ملفات workflow YAML صالحة.")
+          PY
