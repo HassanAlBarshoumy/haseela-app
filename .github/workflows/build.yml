@@ -65,10 +65,16 @@ jobs:
     uses: ./.github/workflows/ci-sharded.yml
     with:
       ref: ${{ needs.resolve.outputs.sha }}
-      # The suite is not green on main (runner-specific failures), so the gate
-      # requires "no new failures" against .github/suite-baseline.txt instead of
-      # an absolute pass, which would block every build forever.
-      baseline: true
+      # بناء أخضر مطلق، لا "مفيش فشل جديد".
+      #
+      # كان ``true`` لأن main كان فيه فشل معروف (نسخ ويندوز بس)، والـbaseline كان
+      # بيسمح بالبناء وقتها. من 2026-12-22 وmain بقى أخضر تمامًا على 19e0e067
+      # (أربع شوارد + ruff-gate كلهم success)، فبقى الـbaseline بيسامح بفشل معروف
+      # بدل ما يمنعه — وده بالظبط الفرق بين أخضر حقيقي وأخضر شكله أخضر.
+      #
+      # الرجوع لـtrue قرار واعي مش إصلاح سريع: لو البناء اتوقف بسبب تست متذبذب،
+      # الإصلاح هو إصلاح التذبذب نفسه. أي رجوع لازم يتكتب سببه هنا.
+      baseline: false
     secrets: inherit
 
   build:
