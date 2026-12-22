@@ -376,6 +376,15 @@ jobs:
             --include-data-dir=bin=bin `
             --include-data-dir=resources=resources `
             --include-data-dir=third_party=third_party `
+            # ``--include-data-dir`` ينسخ **بيانات** بس: ملفات ``.py`` و``.pyd``
+            # و``.dll`` بتتعدّ كود وبتتخطى (نفس السبب اللي فوق في pymupdf).
+            # و``third_party`` معظمه موديولات بايثون: ١٥ ملف ``.py`` من ١٩.
+            # فالفلاج لوحده بيشحن الرخص والإشعارات ويسقط كل موديول — بناء أخضر
+            # و``.bok`` ميت، لأن ``bok/jet.py`` بيستورد ``access_parser`` من هنا.
+            # عشان كده كل مجلد بياخد ملفاته صريحة بـ``--include-data-files``.
+            --include-data-files=third_party/access_parser/*.py=third_party/access_parser/ `
+            --include-data-files=third_party/construct/*.py=third_party/construct/ `
+            --include-data-files=third_party/construct/lib/*.py=third_party/construct/lib/ `
             --include-data-file=dictionary.db=dictionary.db `
             --include-data-file=NOTICE.dictionary.txt=NOTICE.dictionary.txt `
             --include-data-file=_relay_key.txt=_relay_key.txt `
@@ -602,6 +611,31 @@ jobs:
               exit 1
             }
           }
+          # الحارس اللي فوق بيشوف ٤ ملفات غير برمجية، والـ``data-dir`` بيسقط
+          # الـ``.py`` في صمت — فممكن يعدّي وهو ناقص ١٥ موديول. المقارنة دي
+          # بالاسم مش بالعدد: أي ملف في المصدر وليس في الحزمة بيتسمّى ويفشل البناء،
+          # وكذلك أي ملف اتضاف للمصدر وما اتحمّلش.
+          $tpRoot = (Resolve-Path "src/third_party").Path
+          $tpDist = "src/dist/main.dist/third_party"
+          if (-not (Test-Path $tpDist)) {
+            Write-Error "third_party is not in the bundle at all: $tpDist"
+            exit 1
+          }
+          $tpDistRoot = (Resolve-Path $tpDist).Path
+          $tpSource = @(Get-ChildItem -Path $tpRoot -Recurse -File |
+            Where-Object { $_.FullName -notmatch '__pycache__' } |
+            ForEach-Object { $_.FullName.Substring($tpRoot.Length + 1) })
+          $tpBundled = @(Get-ChildItem -Path $tpDistRoot -Recurse -File |
+            Where-Object { $_.FullName -notmatch '__pycache__' } |
+            ForEach-Object { $_.FullName.Substring($tpDistRoot.Length + 1) })
+          $tpMissing = @($tpSource | Where-Object { $tpBundled -notcontains $_ })
+          if ($tpMissing.Count -gt 0) {
+            Write-Host "third_party missing from the bundle ($($tpMissing.Count) of $($tpSource.Count)):"
+            $tpMissing | ForEach-Object { Write-Host "  $_" }
+            Write-Error "third_party is incomplete in the bundle: $($tpMissing -join ', ')"
+            exit 1
+          }
+          Write-Host "third_party complete in the bundle: $($tpSource.Count) files, none missing"
           if (Test-Path src/bin/HaseelaActivate.exe) {
             if (-not (Test-Path "src/dist/main.dist/bin/HaseelaActivate.exe")) {
               Write-Error "Missing bundled activation helper"
@@ -609,6 +643,40 @@ jobs:
             }
           }
           Get-ChildItem src/dist/main.dist | Select-Object Name, Length
+
+      # وجود المجلد مش وجود الموديول: مجلد فيه ``LICENSE`` بس بيبقى namespace
+      # package في بايثون ٣، فـ``import access_parser`` **بينجح** و``__file__``
+      # بيطلع ``None`` — يعني حارس استيراد ساذج بيعدّي حزمة مكسورة. الاستيراد
+      # هنا بيدخل على الموديول نفسه، بـ``-S`` عشان site-packages ما يبقاش مصدر
+      # بديل لـ``construct``، وبيطابق النسخة مع اللي ``bok/jet.py`` بيعلنها
+      # (مقروءة من الملف، مش رقم مكتوب هنا، فلو الـpin اتغير الحارس يفضل صح).
+      - name: Prove the bundled third_party modules import
+        shell: pwsh
+        run: |
+          $pinLine = Select-String -Path "src/bok/jet.py" -Pattern 'PINNED_CONSTRUCT_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $pinLine) {
+            Write-Error "could not read PINNED_CONSTRUCT_VERSION from src/bok/jet.py"
+            exit 1
+          }
+          $pin = $pinLine.Matches[0].Groups[1].Value
+          Write-Host "pinned construct version: $pin"
+          $lines = @(
+            "import sys",
+            "sys.path.insert(0, 'src/dist/main.dist/third_party')",
+            "import access_parser.access_parser as ap",
+            "import construct",
+            "assert ap.__file__ and ap.__file__.endswith('access_parser.py'), ap.__file__",
+            "assert construct.__version__ == '$pin', construct.__version__",
+            "print('third_party-import-ok:', ap.__file__, '| construct', construct.__version__)"
+          )
+          $probe = Join-Path $env:RUNNER_TEMP "third_party_import_probe.py"
+          $lines -join "`n" | Set-Content -Path $probe -Encoding utf8
+          Get-Content $probe | Write-Host
+          python -S $probe
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "bundled third_party modules do not import (see the traceback above)"
+            exit 1
+          }
 
       - name: Smoke test critical bundle modules
         shell: pwsh
