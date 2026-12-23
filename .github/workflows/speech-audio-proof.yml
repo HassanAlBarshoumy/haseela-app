@@ -68,6 +68,27 @@ jobs:
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           python scripts/prove_speech_audio.py --book tests/data/speech-proof.epub --engine sapi5 --text "Hello world one two three four five" --out $out --json-out (Join-Path $out "report.json") --timeout 120
           Write-Host "PROOF_EN_EXIT=$LASTEXITCODE"
+          exit 0
+
+      - name: Mirror the user settings (voice 3, volume 20, rate 10) with Arabic text
+        shell: pwsh
+        working-directory: src
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "proof-win-ar-settings"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          python scripts/prove_speech_audio.py --book tests/data/speech-proof.epub --engine sapi5 --voice-id 3 --volume 20 --rate 10 --text "هذا اختبار للصوت العربي في القارئ" --out $out --json-out (Join-Path $out "report.json") --timeout 120
+          Write-Host "PROOF_AR_SETTINGS_EXIT=$LASTEXITCODE"
+          exit 0
+
+      - name: Mirror the user settings (voice 3, volume 20, rate 10) with English text
+        shell: pwsh
+        working-directory: src
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "proof-win-en-settings"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          python scripts/prove_speech_audio.py --book tests/data/speech-proof.epub --engine sapi5 --voice-id 3 --volume 20 --rate 10 --text "This is an English test of the reader" --out $out --json-out (Join-Path $out "report.json") --timeout 120
+          Write-Host "PROOF_EN_SETTINGS_EXIT=$LASTEXITCODE"
+          exit 0
 
       - name: Prove the reader speaks on Windows (real SAPI5)
         shell: pwsh
@@ -85,7 +106,7 @@ jobs:
         shell: pwsh
         run: |
           $p = Join-Path $env:RUNNER_TEMP "proof-win/report.json"
-          foreach ($n in @("proof-win-neural","proof-win-en","proof-win")) {
+          foreach ($n in @("proof-win-neural","proof-win-en","proof-win-ar-settings","proof-win-en-settings","proof-win")) {
             $p = Join-Path $env:RUNNER_TEMP "$n/report.json"
             if (Test-Path $p) { Write-Host "=== $n ==="; Get-Content $p } else { Write-Host "no report file for $n" }
           }
