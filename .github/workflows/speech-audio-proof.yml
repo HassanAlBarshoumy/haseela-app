@@ -90,6 +90,19 @@ jobs:
           Write-Host "PROOF_EN_SETTINGS_EXIT=$LASTEXITCODE"
           exit 0
 
+      - name: Which speech capabilities does Windows offer here (Arabic TTS?)
+        shell: pwsh
+        run: |
+          Write-Host "=== speech capabilities ==="
+          Get-WindowsCapability -Online | Where-Object { $_.Name -like "*Speech*" } | Select-Object -First 20 Name, State | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+          Write-Host "=== try Arabic TTS capability ==="
+          $names = @("Language.TextToSpeech~~~ar-SA~0.0.1.0","Language.TextToSpeech~~~ar-EG~0.0.1.0","Language.Speech~~~ar-SA~0.0.1.0")
+          foreach ($n in $names) {
+            $cap = Get-WindowsCapability -Online -Name $n -ErrorAction SilentlyContinue
+            if ($null -eq $cap) { Write-Host "$n : NOT OFFERED" } else { Write-Host "$n : $($cap.State)" }
+          }
+          exit 0
+
       - name: Prove the reader speaks on Windows (real SAPI5)
         shell: pwsh
         working-directory: src
