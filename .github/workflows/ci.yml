@@ -83,8 +83,14 @@ jobs:
       # report.xml ما يتكتب ما يبقاش فيه أي أثر. بقت في ملف، ولو التقرير مش
       # موجود بنطبع آخر ٥٠ سطر (فيهم C traceback من faulthandler) في السجل.
       - name: Run tests (output withheld)
-        # ٢٠ مش ٤٥: تعليق يكلّف ٢٠ دقيقة.
-        timeout-minutes: 20
+        # ٣٥ مش ٢٠: السويت الكاملة في job واحد بتاخد ١٩-٢٨ دقيقة على ويندوز
+        # (قياس: ٣ تشغيلات ناجحة بـ23.7 و20.5 و28.1 دقيقة للـjob كله). السقف
+        # القديم ٢٠ كان بيقتل تشغيلين من آخر ٦ عند الحد بالظبط، والرسالة كانت
+        # بتقول «مفيش تقرير» بدل «اتقتل بالسقف». سقف الـjob ٤٥ زي ما هو.
+        # continue-on-error: عشان خطوة التلخيص تشتغل حتى لو الخطوة اتقتلت،
+        # فتقدر تقول «اتقتل بالسقف» بدل ما تدّعي إن pytest ما كتبش تقرير.
+        continue-on-error: true
+        timeout-minutes: 35
         shell: pwsh
         working-directory: src
         env:
@@ -111,15 +117,25 @@ jobs:
           import xml.etree.ElementTree as ET
 
           temp = os.environ["RUNNER_TEMP"]
+          killed = False
           try:
               code = int(open(os.path.join(temp, "pytest-exit.txt")).read().strip())
           except Exception:
+              # ملف كود الخروج بيتكتب بعد pytest مباشرة. غيابه معناه إن الخطوة
+              # اتقتلت بالسقف قبل ما pytest يخلص — مش إن pytest انهار.
               code = 1
+              killed = True
 
           try:
               root = ET.parse(os.path.join(temp, "report.xml")).getroot()
           except Exception:
-              print("RESULT: FAIL (no test report was produced)")
+              if killed:
+                  print(
+                      "RESULT: FAIL (no verdict: the process wrote no exit-code file, "
+                      "usually because a time cap cut it short)"
+                  )
+              else:
+                  print("RESULT: FAIL (no test report was produced)")
               # سطر [file] الأخير بيدخل البلوك: كان بيبدأ بعده فيتقص.
               out_path = os.path.join(temp, "pytest-out.txt")
               try:
