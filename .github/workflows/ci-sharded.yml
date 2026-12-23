@@ -211,7 +211,7 @@ jobs:
             }
             $state.attempts += $current
             $state | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 $stateFile
-            python -m pytest -q --tb=${{ inputs.tb || 'no' }} --show-capture=no -p no:cacheprovider -p pytest_file_trace -o junit_family=xunit2 --junitxml="$report" -rfE @files > $outFile 2>&1
+            python -m pytest -q --tb=${{ inputs.tb || 'no' }} --show-capture=no -p no:cacheprovider -p pytest_file_trace --timeout=420 --timeout-method=thread -o junit_family=xunit2 --junitxml="$report" -rfE @files > $outFile 2>&1
             $code = $LASTEXITCODE
             $current["finished_at"] = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
             $current["exit"] = $code
@@ -228,6 +228,14 @@ jobs:
             # انهيار أصلي في المحاولتين: مفيش نتيجة تست أصلًا، فده مش فشل
             # معروف ولا «no new failures» بيغطيه. بيفشل الشارد على طول.
             Write-Host "shard ${{ matrix.shard }} crashed without a report on both attempts"
+            # ساعة pytest-timeout بتقتل العملية بلا تقرير، فالسطر ده بيفرّق
+            # «تست واحد علّق» عن «انهيار أصلي»: الأول بيتصلّح، والتاني مش بيتصلّح.
+            try {
+              $hung = Get-Content $attempts[-1] | Select-String -Pattern 'Timeout|pytest-timeout' | Select-Object -First 1
+              if ($hung) { Write-Host "  a single test hit the 7-minute pytest timeout (hang, not a crash)" }
+            } catch {
+              Write-Host "  timeout marker lookup failed: $($_.Exception.GetType().Name)"
+            }
             # ممنوع طباعة أي سطر من مخرجات pytest هنا: مسارات الكود الخاص في سجل
             # عام. كود التشخيص ملفوف في try/catch: لو فشل بيكتب سطر واحد ويكمّل.
             try {

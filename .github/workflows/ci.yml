@@ -93,7 +93,7 @@ jobs:
           $report = Join-Path $env:RUNNER_TEMP 'report.xml'
           $codeFile = Join-Path $env:RUNNER_TEMP 'pytest-exit.txt'
           $outFile = Join-Path $env:RUNNER_TEMP 'pytest-out.txt'
-          python -m pytest -q --tb=no --show-capture=no -p no:cacheprovider -o junit_family=xunit2 --junitxml="$report" > $outFile 2>&1
+          python -m pytest -q --tb=no --show-capture=no -p no:cacheprovider --timeout=420 --timeout-method=thread -o junit_family=xunit2 --junitxml="$report" > $outFile 2>&1
           $LASTEXITCODE | Out-File -FilePath $codeFile -Encoding ascii
           if (-not (Test-Path $report)) {
             Write-Host "no junit report was produced; last 50 lines of pytest output:"
