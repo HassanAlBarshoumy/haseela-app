@@ -119,6 +119,16 @@ jobs:
           } else { Write-Host "OneCore voice key not found" }
           exit 0
 
+      - name: Select the Arabic voice (id 4 = Hoda) and press the reader button
+        shell: pwsh
+        working-directory: src
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "proof-win-hoda"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          python scripts/prove_speech_audio.py --book tests/data/speech-proof.epub --engine sapi5 --voice-id 4 --out $out --json-out (Join-Path $out "report.json") --gui --timeout 180
+          Write-Host "PROOF_HODA_EXIT=$LASTEXITCODE"
+          exit 0
+
       - name: Prove the reader speaks on Windows with a real Arabic voice (SAPI5)
         shell: pwsh
         working-directory: src
@@ -145,7 +155,7 @@ jobs:
         shell: pwsh
         run: |
           $p = Join-Path $env:RUNNER_TEMP "proof-win/report.json"
-          foreach ($n in @("proof-win-arvoice","proof-win-neural","proof-win-en","proof-win-ar-settings","proof-win-en-settings","proof-win")) {
+          foreach ($n in @("proof-win-hoda","proof-win-arvoice","proof-win-neural","proof-win-en","proof-win-ar-settings","proof-win-en-settings","proof-win")) {
             $p = Join-Path $env:RUNNER_TEMP "$n/report.json"
             if (Test-Path $p) { Write-Host "=== $n ==="; Get-Content $p } else { Write-Host "no report file for $n" }
           }
