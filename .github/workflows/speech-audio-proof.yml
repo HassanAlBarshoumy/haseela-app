@@ -57,7 +57,7 @@ jobs:
         run: |
           $out = Join-Path $env:RUNNER_TEMP "proof-win"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          python scripts/prove_speech_audio.py --book tests/data/speech-proof.epub --engine sapi5 --out $out --json-out (Join-Path $out "report.json") --gui --timeout 120
+          python scripts/prove_speech_audio.py --book tests/data/speech-proof.epub --engine sapi5 --out $out --json-out (Join-Path $out "report.json") --gui --sapi-control --timeout 120
           $code = $LASTEXITCODE
           Write-Host "PROOF_EXIT=$code"
           exit 0
