@@ -112,14 +112,27 @@ jobs:
             echo "::error::المرجع '${REQUESTED_REF}' مش موجود في المستودع الخاص (فرع=${branch_code}، commit=${commit_code}). الشرط: الفرع يكون بنفس الاسم على المستودعين — الخاص (haseela) والعام (haseela-app). أشهر سبب: الفرع اتدفع على الخاص بس؛ ادفعه على العام بنفس الاسم. مفيش fallback إلى main."
             exit 1
           fi
+          # نحل الاسم لـSHA مرة واحدة. المرجع (main) بيتحرك أثناء التشغيل،
+          # فـcheckout بالاسم بيعني إن كل job شاف شجرة مختلفة — والملخّص ساعتها
+          # بيقارن عدّين من شجرتين ويقول «تستات ضاعت» وهي ما ضاعتش.
+          sha=$(curl -sS -H "Authorization: Bearer ${CI_TOKEN}" \
+            "https://api.github.com/repos/HassanAlBarshoumy/haseela/commits/${REQUESTED_REF}" \
+            | grep -o '"sha": *"[0-9a-f]\{40\}"' | head -1 \
+            | sed 's/.*"\([0-9a-f]\{40\}\)".*/\1/')
+          if [ -z "${sha}" ]; then
+            echo "::error::تعذّر تحويل المرجع '${REQUESTED_REF}' إلى SHA — كل الـjobs لازم تقيس شجرة واحدة معروفة"
+            exit 1
+          fi
           echo "ref=${REQUESTED_REF}" >> "$GITHUB_OUTPUT"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "المرجع ${REQUESTED_REF} = ${sha}"
 
       - name: Check out private source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: HassanAlBarshoumy/haseela
           token: ${{ secrets.CI_PAT }}
-          ref: ${{ steps.private-ref.outputs.ref }}
+          ref: ${{ steps.private-ref.outputs.sha }}
           path: src
           fetch-depth: 1
           persist-credentials: false
@@ -291,6 +304,7 @@ jobs:
         working-directory: src
         env:
           PYTHONPATH: ${{ github.workspace }}/.github/scripts
+          PRIVATE_SHA: ${{ steps.private-ref.outputs.sha }}
         run: |
           import json
           import os
@@ -313,7 +327,9 @@ jobs:
               with open(os.path.join("..", "counts-${{ matrix.shard }}.json"), "w") as handle:
                   json.dump(verdict["counts"], handle)
           with open(os.path.join("..", "verdict-${{ matrix.shard }}.json"), "w") as handle:
-              json.dump(shard_verdict.payload(verdict), handle)
+              payload = shard_verdict.payload(verdict)
+              payload["ref_sha"] = os.environ.get("PRIVATE_SHA", "")
+              json.dump(payload, handle)
 
           # التلاتة دول بيسقّطوا الشارد؛ failed سايبه للبيزلاين.
           if verdict["state"] in ("no_report", "cancelled", "empty_shard"):
@@ -393,7 +409,9 @@ jobs:
               print("RESULT: FAIL (" + verdict["state"] + ")")
               # الحكم الكامل، مش أصفار بلا سبب.
               with open(verdict_path, "w") as handle:
-                  json.dump(shard_verdict.payload(verdict), handle)
+                  payload = shard_verdict.payload(verdict)
+              payload["ref_sha"] = os.environ.get("PRIVATE_SHA", "")
+              json.dump(payload, handle)
               sys.exit(1)
 
           unknown = {}
@@ -516,14 +534,27 @@ jobs:
             echo "::error::المرجع '${REQUESTED_REF}' مش موجود في المستودع الخاص (فرع=${branch_code}، commit=${commit_code}). الشرط: الفرع يكون بنفس الاسم على المستودعين — الخاص (haseela) والعام (haseela-app). أشهر سبب: الفرع اتدفع على الخاص بس؛ ادفعه على العام بنفس الاسم. مفيش fallback إلى main."
             exit 1
           fi
+          # نحل الاسم لـSHA مرة واحدة. المرجع (main) بيتحرك أثناء التشغيل،
+          # فـcheckout بالاسم بيعني إن كل job شاف شجرة مختلفة — والملخّص ساعتها
+          # بيقارن عدّين من شجرتين ويقول «تستات ضاعت» وهي ما ضاعتش.
+          sha=$(curl -sS -H "Authorization: Bearer ${CI_TOKEN}" \
+            "https://api.github.com/repos/HassanAlBarshoumy/haseela/commits/${REQUESTED_REF}" \
+            | grep -o '"sha": *"[0-9a-f]\{40\}"' | head -1 \
+            | sed 's/.*"\([0-9a-f]\{40\}\)".*/\1/')
+          if [ -z "${sha}" ]; then
+            echo "::error::تعذّر تحويل المرجع '${REQUESTED_REF}' إلى SHA — كل الـjobs لازم تقيس شجرة واحدة معروفة"
+            exit 1
+          fi
           echo "ref=${REQUESTED_REF}" >> "$GITHUB_OUTPUT"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "المرجع ${REQUESTED_REF} = ${sha}"
 
       - name: Check out private source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: HassanAlBarshoumy/haseela
           token: ${{ secrets.CI_PAT }}
-          ref: ${{ steps.private-ref.outputs.ref }}
+          ref: ${{ steps.private-ref.outputs.sha }}
           path: src
           fetch-depth: 1
           persist-credentials: false
@@ -671,14 +702,60 @@ jobs:
             echo "::error::المرجع '${REQUESTED_REF}' مش موجود في المستودع الخاص (فرع=${branch_code}، commit=${commit_code}). الشرط: الفرع يكون بنفس الاسم على المستودعين — الخاص (haseela) والعام (haseela-app). أشهر سبب: الفرع اتدفع على الخاص بس؛ ادفعه على العام بنفس الاسم. مفيش fallback إلى main."
             exit 1
           fi
+          # نحل الاسم لـSHA مرة واحدة. المرجع (main) بيتحرك أثناء التشغيل،
+          # فـcheckout بالاسم بيعني إن كل job شاف شجرة مختلفة — والملخّص ساعتها
+          # بيقارن عدّين من شجرتين ويقول «تستات ضاعت» وهي ما ضاعتش.
+          sha=$(curl -sS -H "Authorization: Bearer ${CI_TOKEN}" \
+            "https://api.github.com/repos/HassanAlBarshoumy/haseela/commits/${REQUESTED_REF}" \
+            | grep -o '"sha": *"[0-9a-f]\{40\}"' | head -1 \
+            | sed 's/.*"\([0-9a-f]\{40\}\)".*/\1/')
+          if [ -z "${sha}" ]; then
+            echo "::error::تعذّر تحويل المرجع '${REQUESTED_REF}' إلى SHA — كل الـjobs لازم تقيس شجرة واحدة معروفة"
+            exit 1
+          fi
           echo "ref=${REQUESTED_REF}" >> "$GITHUB_OUTPUT"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "المرجع ${REQUESTED_REF} = ${sha}"
+
+      - name: Download every shard's counts and verdicts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          path: reports
+
+      # العدّ الكلي بيتجمّع من نفس الشجرة اللي الشوارد قاستها، مش من main
+      # لحظة الملخّص. main بيتحرك أثناء التشغيل، والمقارنة بين عدّين من شجرتين
+      # كانت بتقول «تستات ضاعت» وهي ما ضاعتش.
+      - name: Pin the total to the SHA the shards measured
+        id: shards-sha
+        shell: python
+        run: |
+          import glob
+          import json
+          import os
+          import sys
+
+          shas = {}
+          for path in glob.glob(os.path.join("reports", "**", "verdict-*.json"), recursive=True):
+              with open(path, encoding="utf-8") as handle:
+                  verdict = json.load(handle)
+              shas[verdict.get("shard")] = verdict.get("ref_sha") or ""
+          if not shas:
+              print("::error::مفيش verdict لأي شارد — مش ممكن نعرف الشجرة اللي اتفحصت")
+              sys.exit(1)
+          distinct = sorted({sha for sha in shas.values()})
+          if len(distinct) != 1 or not distinct[0]:
+              print("::error::الشوارد قاست شجر مختلفة: {0} — التشغيل مش قابل للمقارنة".format(shas))
+              sys.exit(1)
+          print("the shards measured {0}".format(distinct[0]))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+              handle.write("sha={0}\n".format(distinct[0]))
 
       - name: Check out private source (for the expected total only)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: HassanAlBarshoumy/haseela
           token: ${{ secrets.CI_PAT }}
-          ref: ${{ steps.private-ref.outputs.ref }}
+          ref: ${{ steps.shards-sha.outputs.sha }}
           path: src
           fetch-depth: 1
           persist-credentials: false
@@ -703,12 +780,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "collecting the suite failed" }
           $count = @($all | Where-Object { $_ -match '::' }).Count
           "expected=$count" | Out-File -Encoding utf8 $env:GITHUB_ENV
-          Write-Host "the whole suite collects $count tests"
-
-      - name: Download every shard's counts and verdicts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          path: reports
+          "expected_sha=${{ steps.shards-sha.outputs.sha }}" | Out-File -Encoding utf8 $env:GITHUB_ENV
+          Write-Host "the whole suite collects $count tests at ${{ steps.shards-sha.outputs.sha }}"
 
       # اسم الحالة لكل شارد، مش «(counts)».
       - name: Sum the shards and check nothing was lost
@@ -864,14 +937,27 @@ jobs:
             echo "::error::المرجع '${REQUESTED_REF}' مش موجود في المستودع الخاص (فرع=${branch_code}، commit=${commit_code}). الشرط: الفرع يكون بنفس الاسم على المستودعين — الخاص (haseela) والعام (haseela-app). أشهر سبب: الفرع اتدفع على الخاص بس؛ ادفعه على العام بنفس الاسم. مفيش fallback إلى main."
             exit 1
           fi
+          # نحل الاسم لـSHA مرة واحدة. المرجع (main) بيتحرك أثناء التشغيل،
+          # فـcheckout بالاسم بيعني إن كل job شاف شجرة مختلفة — والملخّص ساعتها
+          # بيقارن عدّين من شجرتين ويقول «تستات ضاعت» وهي ما ضاعتش.
+          sha=$(curl -sS -H "Authorization: Bearer ${CI_TOKEN}" \
+            "https://api.github.com/repos/HassanAlBarshoumy/haseela/commits/${REQUESTED_REF}" \
+            | grep -o '"sha": *"[0-9a-f]\{40\}"' | head -1 \
+            | sed 's/.*"\([0-9a-f]\{40\}\)".*/\1/')
+          if [ -z "${sha}" ]; then
+            echo "::error::تعذّر تحويل المرجع '${REQUESTED_REF}' إلى SHA — كل الـjobs لازم تقيس شجرة واحدة معروفة"
+            exit 1
+          fi
           echo "ref=${REQUESTED_REF}" >> "$GITHUB_OUTPUT"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "المرجع ${REQUESTED_REF} = ${sha}"
 
       - name: Check out private source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: HassanAlBarshoumy/haseela
           token: ${{ secrets.CI_PAT }}
-          ref: ${{ steps.private-ref.outputs.ref }}
+          ref: ${{ steps.private-ref.outputs.sha }}
           path: src
           fetch-depth: 1
           persist-credentials: false
