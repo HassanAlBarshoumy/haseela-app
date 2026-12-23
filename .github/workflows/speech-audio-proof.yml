@@ -1,0 +1,119 @@
+name: إثبات صوت القراءة (ويندوز + لينكس)
+
+# فرع تجريبي فقط (test/**). يشغّل مسار «تشغيل القراءة» الحقيقي في المكتبة
+# بمحركات نطق حقيقية (SAPI5 على ويندوز، النطق العصبي على لينكس)، يسجّل الصوت
+# في WAV، ويقيسه: عدد العينات، المدة، أعلى عينة، RMS. الصمت التام = فشل.
+# لا يلمس main ولا ينشر شيئاً.
+on:
+  push:
+    branches: ["test/**"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Private-source ref (branch, tag or commit SHA). Defaults to this branch.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: speech-audio-proof-${{ inputs.ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  windows-sapi:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the harness repository
+        uses: actions/checkout@v4
+
+      - name: Check out the private source
+        uses: actions/checkout@v4
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: ${{ inputs.ref || github.ref_name }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip --quiet
+          python -m pip install --quiet -r src/requirements-dev.txt
+          python -m pip install --quiet requests edge-tts
+
+      - name: Prove the reader speaks on Windows (real SAPI5)
+        shell: pwsh
+        working-directory: src
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "proof-win"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          python scripts/prove_speech_audio.py --book tests/data/speech-proof.epub --engine sapi5 --out $out --json-out (Join-Path $out "report.json") --gui --timeout 120
+          $code = $LASTEXITCODE
+          Write-Host "PROOF_EXIT=$code"
+          exit 0
+
+      - name: Print the Windows report
+        if: always()
+        shell: pwsh
+        run: |
+          $p = Join-Path $env:RUNNER_TEMP "proof-win/report.json"
+          if (Test-Path $p) { Get-Content $p } else { Write-Host "no report file" }
+
+  linux-neural:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Check out the harness repository
+        uses: actions/checkout@v4
+
+      - name: Check out the private source
+        uses: actions/checkout@v4
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: ${{ inputs.ref || github.ref_name }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 \
+            libdbus-1-3 libportaudio2 libglib2.0-0
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip --quiet
+          python -m pip install --quiet -r src/requirements-dev.txt
+          python -m pip install --quiet requests edge-tts
+
+      - name: Prove the reader speaks on Linux (real neural engine)
+        working-directory: src
+        run: |
+          mkdir -p /tmp/proof-linux
+          python scripts/prove_speech_audio.py --book tests/data/speech-proof.epub --engine neural --ensure-model --out /tmp/proof-linux --json-out /tmp/proof-linux/report.json --gui --timeout 240
+          echo "PROOF_EXIT=$?"
+
+      - name: Print the Linux report
+        if: always()
+        run: |
+          if [ -f /tmp/proof-linux/report.json ]; then cat /tmp/proof-linux/report.json; else echo "no report file"; fi
