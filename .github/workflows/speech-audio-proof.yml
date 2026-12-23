@@ -51,6 +51,24 @@ jobs:
           python -m pip install --quiet -r src/requirements-dev.txt
           python -m pip install --quiet requests edge-tts
 
+      - name: Prove the reader speaks on Windows (real neural engine)
+        shell: pwsh
+        working-directory: src
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "proof-win-neural"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          python scripts/prove_speech_audio.py --book tests/data/speech-proof.epub --engine neural --ensure-model --out $out --json-out (Join-Path $out "report.json") --gui --timeout 240
+          Write-Host "PROOF_NEURAL_EXIT=$LASTEXITCODE"
+
+      - name: Prove the reader path with an English text (SAPI5, supported voice)
+        shell: pwsh
+        working-directory: src
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "proof-win-en"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          python scripts/prove_speech_audio.py --book tests/data/speech-proof.epub --engine sapi5 --text "Hello world one two three four five" --out $out --json-out (Join-Path $out "report.json") --timeout 120
+          Write-Host "PROOF_EN_EXIT=$LASTEXITCODE"
+
       - name: Prove the reader speaks on Windows (real SAPI5)
         shell: pwsh
         working-directory: src
@@ -67,7 +85,10 @@ jobs:
         shell: pwsh
         run: |
           $p = Join-Path $env:RUNNER_TEMP "proof-win/report.json"
-          if (Test-Path $p) { Get-Content $p } else { Write-Host "no report file" }
+          foreach ($n in @("proof-win-neural","proof-win-en","proof-win")) {
+            $p = Join-Path $env:RUNNER_TEMP "$n/report.json"
+            if (Test-Path $p) { Write-Host "=== $n ==="; Get-Content $p } else { Write-Host "no report file for $n" }
+          }
 
   linux-neural:
     runs-on: ubuntu-latest
