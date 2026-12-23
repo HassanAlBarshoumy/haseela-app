@@ -103,6 +103,32 @@ jobs:
           }
           exit 0
 
+      - name: Install an Arabic Windows voice (ar-EG) and expose it to SAPI5
+        shell: pwsh
+        run: |
+          Add-WindowsCapability -Online -Name "Language.TextToSpeech~~~ar-EG~0.0.1.0" | Out-String | Write-Host
+          $src = "HKLM:\SOFTWARE\Microsoft\Speech_OneCore\Voices\Tokens"
+          $dst = "HKLM:\SOFTWARE\Microsoft\Speech\Voices\Tokens"
+          if (Test-Path $src) {
+            Get-ChildItem $src | ForEach-Object {
+              $target = Join-Path $dst $_.PSChildName
+              if (-not (Test-Path $target)) { Copy-Item -Path $_.PSPath -Destination $dst -Recurse -Force }
+            }
+            Write-Host "SAPI voice tokens after copy:"
+            Get-ChildItem $dst | Select-Object -ExpandProperty PSChildName | Write-Host
+          } else { Write-Host "OneCore voice key not found" }
+          exit 0
+
+      - name: Prove the reader speaks on Windows with a real Arabic voice (SAPI5)
+        shell: pwsh
+        working-directory: src
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "proof-win-arvoice"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          python scripts/prove_speech_audio.py --book tests/data/speech-proof.epub --engine sapi5 --sapi-control --out $out --json-out (Join-Path $out "report.json") --gui --timeout 180
+          Write-Host "PROOF_ARVOICE_EXIT=$LASTEXITCODE"
+          exit 0
+
       - name: Prove the reader speaks on Windows (real SAPI5)
         shell: pwsh
         working-directory: src
@@ -119,7 +145,7 @@ jobs:
         shell: pwsh
         run: |
           $p = Join-Path $env:RUNNER_TEMP "proof-win/report.json"
-          foreach ($n in @("proof-win-neural","proof-win-en","proof-win-ar-settings","proof-win-en-settings","proof-win")) {
+          foreach ($n in @("proof-win-arvoice","proof-win-neural","proof-win-en","proof-win-ar-settings","proof-win-en-settings","proof-win")) {
             $p = Join-Path $env:RUNNER_TEMP "$n/report.json"
             if (Test-Path $p) { Write-Host "=== $n ==="; Get-Content $p } else { Write-Host "no report file for $n" }
           }
