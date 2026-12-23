@@ -361,6 +361,12 @@ jobs:
             exit 1
           }
           Write-Host "pymupdf data dir: $pymupdfDir"
+          # ``--include-data-dir`` ينسخ **بيانات** بس: ملفات ``.py`` و``.pyd``
+          # و``.dll`` بتتعدّ كود وبتتخطى (نفس السبب اللي فوق في pymupdf).
+          # و``third_party`` معظمه موديولات بايثون: ١٥ ملف ``.py`` من ١٩.
+          # فالفلاج لوحده بيشحن الرخص والإشعارات ويسقط كل موديول — بناء أخضر
+          # و``.bok`` ميت، لأن ``bok/jet.py`` بيستورد ``access_parser`` من هنا.
+          # عشان كده كل مجلد بياخد ملفاته صريحة بـ``--include-data-files``.
           python -m nuitka `
             --standalone `
             --nofollow-import-to=pymupdf `
@@ -376,12 +382,6 @@ jobs:
             --include-data-dir=bin=bin `
             --include-data-dir=resources=resources `
             --include-data-dir=third_party=third_party `
-            # ``--include-data-dir`` ينسخ **بيانات** بس: ملفات ``.py`` و``.pyd``
-            # و``.dll`` بتتعدّ كود وبتتخطى (نفس السبب اللي فوق في pymupdf).
-            # و``third_party`` معظمه موديولات بايثون: ١٥ ملف ``.py`` من ١٩.
-            # فالفلاج لوحده بيشحن الرخص والإشعارات ويسقط كل موديول — بناء أخضر
-            # و``.bok`` ميت، لأن ``bok/jet.py`` بيستورد ``access_parser`` من هنا.
-            # عشان كده كل مجلد بياخد ملفاته صريحة بـ``--include-data-files``.
             --include-data-files=third_party/access_parser/*.py=third_party/access_parser/ `
             --include-data-files=third_party/construct/*.py=third_party/construct/ `
             --include-data-files=third_party/construct/lib/*.py=third_party/construct/lib/ `
