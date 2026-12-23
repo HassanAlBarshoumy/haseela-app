@@ -177,6 +177,8 @@ jobs:
       # الشارد بيفشل وبيطبع آخر ٥٠ سطر من المحاولتين.
       - name: Run tests (names of failures only)
         continue-on-error: ${{ inputs.baseline == true }}
+        # ٢٠ مش ٤٥: تعليق يكلّف ٢٠ دقيقة (أطول شارد سليم ٧–١٠).
+        timeout-minutes: 20
         shell: pwsh
         working-directory: src
         env:
@@ -186,15 +188,34 @@ jobs:
           $report = Join-Path $env:RUNNER_TEMP "report.xml"
           $codeFile = Join-Path $env:RUNNER_TEMP "pytest-exit.txt"
           $stableOut = Join-Path $env:RUNNER_TEMP "pytest-out.txt"
+          $stateFile = Join-Path $env:RUNNER_TEMP "shard-state.json"
           $files = @(Get-Content ..\mine.txt)
           $attempts = @()
           $code = 1
+          # رجعت بلا تقرير = انهيار · ما رجعتش = تعليق اتقطع (shard_verdict.py).
+          $state = @{
+            shard = ${{ matrix.shard }}
+            timeout_minutes = 20
+            job_timeout_minutes = 45
+            attempts = @()
+          }
           for ($attempt = 1; $attempt -le 2; $attempt++) {
             Remove-Item $report -ErrorAction SilentlyContinue
             $outFile = Join-Path $env:RUNNER_TEMP "pytest-out-$attempt.txt"
             $attempts += $outFile
+            # مرجع مباشر: مصفوفة من عنصر واحد بتتفك في PowerShell.
+            $current = @{
+              attempt = $attempt
+              started_at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+              timeout_minutes = 20
+            }
+            $state.attempts += $current
+            $state | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 $stateFile
             python -m pytest -q --tb=${{ inputs.tb || 'no' }} --show-capture=no -p no:cacheprovider -p pytest_file_trace -o junit_family=xunit2 --junitxml="$report" -rfE @files > $outFile 2>&1
             $code = $LASTEXITCODE
+            $current["finished_at"] = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+            $current["exit"] = $code
+            $state | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 $stateFile
             if (Test-Path $report) { break }
             if ($attempt -lt 2) {
               Write-Host "shard ${{ matrix.shard }} crashed without a report, retrying once"
@@ -263,64 +284,41 @@ jobs:
           Copy-Item $report ..\report-${{ matrix.shard }}.xml -ErrorAction SilentlyContinue
           Write-Host "shard ${{ matrix.shard }} test run finished"
 
-      - name: Counts for this shard
+      # الحكم من shard_verdict.py مرة واحدة، مكتوب في verdict-N.json.
+      - name: Counts and verdict for this shard
         if: always()
         shell: python
         working-directory: src
+        env:
+          PYTHONPATH: ${{ github.workspace }}/.github/scripts
         run: |
           import json
           import os
-          import re
           import sys
-          import xml.etree.ElementTree as ET
 
-          keys = ("tests", "failures", "errors", "skipped")
-          counts = {key: 0 for key in keys}
-          path = os.path.join(os.environ["RUNNER_TEMP"], "report.xml")
-          try:
-              root = ET.parse(path).getroot()
-          except Exception:
-              print("no shard report was produced")
-              # انهيار أصلي: آخر أسطر مخرجات pytest فيها سطر [file] الأخير
-              # (الملف اللي كان شغال) وC traceback لو faulthandler اشتغل.
-              out_path = os.path.join(os.environ["RUNNER_TEMP"], "pytest-out.txt")
-              # ممنوع طباعة أي سطر من مخرجات pytest: مسارات كود خاص في سجل عام.
-              # اسم آخر ملف تست شغّال — الاسم بس، بلا مسار. السجل ده بيطبع
-              # أصلًا ``FAILED tests/test_x.py::test_y`` في التشغيل العادي، فإحنا
-              # مش بنوسّع السطح، بنقرا حاجة موجودة. والاسم بيسّمّي المشتبه فيه في
-              # انهيار أصلي من غير bisect.
-              try:
-                  full = open(out_path, encoding="utf-8", errors="replace").read()
-              except OSError:
-                  full = ""
-              markers = re.findall(r"\[file\]\s+(\S+)", full)
-              if markers:
-                  print("  last test file: " + os.path.basename(markers[-1].replace("\\", "/")))
-              root = None
-          if root is not None:
-              suites = [root] if root.tag == "testsuite" else list(root)
-              for suite in suites:
-                  for key in keys:
-                      counts[key] += int(suite.get(key, 0) or 0)
-          print(
-              "shard ${{ matrix.shard }}: tests={tests} failures={failures} errors={errors} skipped={skipped}".format(
-                  **counts
-              )
-          )
-          with open(os.path.join("..", "counts-${{ matrix.shard }}.json"), "w") as handle:
-              json.dump(counts, handle)
+          sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], ".github", "scripts"))
+          import shard_verdict
 
-          # الحكم الافتراضي للشارد. خطوة البيزلاين (لو شغالة) بتكتب فوقه بعدها.
-          # الهدف إن الشارد يطلع حكم واحد صريح، والـsummary يقراه بدل ما يخمّن.
-          verdict = {
-              "shard": ${{ matrix.shard }},
-              "status": "FAIL" if (root is None or counts["failures"] or counts["errors"]) else "PASS",
-              "reason": "counts",
-              "new_failures": [],
-          }
+          temp = os.environ["RUNNER_TEMP"]
+          verdict = shard_verdict.classify(temp, ${{ matrix.shard }})
+          for line in shard_verdict.describe(verdict):
+              print(line)
+          # أسماء ملفات بس: السجل هنا عام.
+          recent = shard_verdict.recent_markers(temp)
+          if recent:
+              print("last test files (oldest first): " + ", ".join(recent))
+
+          # counts-N.json لما فيه تقرير بس؛ ملف أصفار بلا سبب هو أصل اللخبطة.
+          if verdict["state"] in ("pass", "failed", "empty_shard"):
+              with open(os.path.join("..", "counts-${{ matrix.shard }}.json"), "w") as handle:
+                  json.dump(verdict["counts"], handle)
           with open(os.path.join("..", "verdict-${{ matrix.shard }}.json"), "w") as handle:
-              json.dump(verdict, handle)
-          print(f"VERDICT: {verdict['status']} (counts)")
+              json.dump(shard_verdict.payload(verdict), handle)
+
+          # التلاتة دول بيسقّطوا الشارد؛ failed سايبه للبيزلاين.
+          if verdict["state"] in ("no_report", "cancelled", "empty_shard"):
+              print("::error::shard ${{ matrix.shard }}: {state} - {message}".format(**verdict))
+              sys.exit(1)
 
       - name: Keep this shard's counts
         if: always()
@@ -355,6 +353,9 @@ jobs:
           import sys
           import xml.etree.ElementTree as ET
 
+          sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], ".github", "scripts"))
+          import shard_verdict
+
           # كل خروج من السكربت بيكتب الحكم الأول، فمفيش حالة «فشل من غير حكم»
           # يفوت على الـsummary كأن الشارد ما قالش حاجة.
           verdict_path = os.path.join("..", "verdict-${{ matrix.shard }}.json")
@@ -384,22 +385,16 @@ jobs:
           report = os.path.join(os.environ["RUNNER_TEMP"], "report.xml")
           try:
               root = ET.parse(report).getroot()
-          except Exception as exc:
-              print(f"RESULT: FAIL (no readable shard report: {exc})")
-              # الانهيار الأصلي بيقتل pytest قبل كتابة التقرير، فالسطر ده لوحده
-              # ما بيقولش مين المسؤول. آخر 50 سطر فيها سطر [file] الأخير
-              # (الملف اللي كان شغال) وC traceback لو faulthandler اشتغل.
-              out_path = os.path.join(os.environ["RUNNER_TEMP"], "pytest-out.txt")
-              try:
-                  full = open(out_path, encoding="utf-8", errors="replace").read()
-              except OSError:
-                  full = ""
-              markers = re.findall(r"\[file\]\s+(\S+)", full)
-              if markers:
-                  print("last test file: " + os.path.basename(markers[-1].replace("\\", "/")))
-              else:
-                  print("last test file: unknown (no [file] marker in the output)")
-              finish("FAIL", "no readable shard report")
+          except Exception:
+              # نفس اسم الحالة، مش سبب تاني لنفس الواقعة.
+              verdict = shard_verdict.classify(os.environ["RUNNER_TEMP"], ${{ matrix.shard }})
+              for line in shard_verdict.describe(verdict):
+                  print(line)
+              print("RESULT: FAIL (" + verdict["state"] + ")")
+              # الحكم الكامل، مش أصفار بلا سبب.
+              with open(verdict_path, "w") as handle:
+                  json.dump(shard_verdict.payload(verdict), handle)
+              sys.exit(1)
 
           unknown = {}
           def is_known(classname, name):
@@ -634,6 +629,10 @@ jobs:
       - name: build.yml keeps the third_party bundle and the publish path
         run: python3 .github/scripts/check_build_contract.py
 
+      # نفس حارس ci.yml، على المسار اللي البناء بيعتمد عليه.
+      - name: The three zero-count failure states stay apart
+        run: python3 .github/scripts/test_shard_verdict.py
+
   summary:
     needs: [shard, build-contract]
     if: always()
@@ -711,6 +710,7 @@ jobs:
         with:
           path: reports
 
+      # اسم الحالة لكل شارد، مش «(counts)».
       - name: Sum the shards and check nothing was lost
         shell: python
         env:
@@ -719,65 +719,82 @@ jobs:
           import glob
           import json
           import os
+          import re
           import sys
 
           keys = ("tests", "failures", "errors", "skipped")
           totals = {key: 0 for key in keys}
-          per_shard = []
-          files = sorted(glob.glob(os.path.join("reports", "**", "counts-*.json"), recursive=True))
-          for path in files:
+          shards = int(os.environ.get("SHARDS", "4"))
+
+          # الأعداد من الحكم، وإلا من counts-N.json (خطوة البيزلاين بتحكم بلا أعداد).
+          counts_by_shard = {}
+          for path in glob.glob(os.path.join("reports", "**", "counts-*.json"), recursive=True):
+              found = re.search(r"counts-(\d+)\.json$", path)
+              if not found:
+                  continue
               try:
                   with open(path) as handle:
-                      shard = json.load(handle)
+                      counts_by_shard[int(found.group(1))] = json.load(handle)
               except Exception:
                   print(f"RESULT: FAIL (unreadable shard counts {path})")
                   sys.exit(1)
-              per_shard.append({key: int(shard.get(key, 0) or 0) for key in keys})
-              for key in keys:
-                  totals[key] += per_shard[-1][key]
 
-          for index, shard in enumerate(per_shard, start=1):
-              print(
-                  "shard {i}: tests={tests} failures={failures} errors={errors} skipped={skipped}".format(
-                      i=index, **shard
-                  )
-              )
-          if len(per_shard) != int(os.environ.get("SHARDS", "4")):
-              print(f"RESULT: FAIL (only {len(per_shard)} shard reports arrived)")
-              sys.exit(1)
-
-          # الحكم بيتقرأ من كل شارد، مش بيتستنتج من مجموع الأعداد. قبل كده كان
-          # الـsummary بيقول PASS لما البيزلاين شغال حتى لو شارد وقع، والبناء
-          # بيقف على الشارد: حكمين بيتناقضوا، والبناء بيمشي ورا اللي واقع.
           verdict_files = sorted(
               glob.glob(os.path.join("reports", "**", "verdict-*.json"), recursive=True)
           )
-          verdicts = []
+          verdicts = {}
           for path in verdict_files:
               try:
                   with open(path) as handle:
-                      verdicts.append(json.load(handle))
+                      verdict = json.load(handle)
               except Exception:
                   print(f"RESULT: FAIL (unreadable shard verdict {path})")
                   sys.exit(1)
-          for verdict in sorted(verdicts, key=lambda item: int(item.get("shard", 0) or 0)):
+              verdicts[int(verdict.get("shard", 0) or 0)] = verdict
+
+          missing = []
+          for shard in range(1, shards + 1):
+              verdict = verdicts.get(shard)
+              if verdict is None:
+                  # الـjob مات قبل خطوة الحكم: إلغاء، مش انهيار.
+                  missing.append(shard)
+                  print(
+                      f"shard {shard}: cancelled (no verdict artifact at all: the job "
+                      "was killed before it could report)"
+                  )
+                  continue
+              counts = verdict.get("counts") or counts_by_shard.get(shard) or {}
+              for key in keys:
+                  totals[key] += int(counts.get(key, 0) or 0)
               print(
-                  "verdict {shard}: {status} ({reason})".format(
-                      shard=verdict.get("shard"),
+                  "shard {shard}: {status} ({state}) tests={tests} failures={failures} "
+                  "errors={errors} skipped={skipped}".format(
+                      shard=shard,
                       status=verdict.get("status"),
-                      reason=verdict.get("reason"),
+                      state=verdict.get("state") or verdict.get("reason"),
+                      **{key: int(counts.get(key, 0) or 0) for key in keys},
                   )
               )
-          if len(verdicts) != int(os.environ.get("SHARDS", "4")):
-              print(f"RESULT: FAIL (only {len(verdicts)} shard verdicts arrived)")
+              if verdict.get("message"):
+                  print("  " + str(verdict["message"]))
+          if missing:
+              print(f"RESULT: FAIL ({len(missing)} shard(s) reported nothing: {missing})")
               sys.exit(1)
+
           failing = [
-              verdict for verdict in verdicts if str(verdict.get("status", "")).upper() != "PASS"
+              verdicts[shard]
+              for shard in sorted(verdicts)
+              if str(verdicts[shard].get("status", "")).upper() != "PASS"
           ]
           if failing:
               for verdict in failing:
+                  message = verdict.get("message") or ""
                   print(
-                      f"SHARD FAILED: {verdict.get('shard')} ({verdict.get('reason')})"
+                      "SHARD FAILED: {shard} ({state}){tail}".format(
+                          shard=verdict.get("shard"),
+                          state=verdict.get("state") or verdict.get("reason"),
+                          tail=f" - {message}" if message else "",
+                      )
                   )
                   for node in verdict.get("new_failures", []) or []:
                       print(f"  NEW FAILURE {node}")
