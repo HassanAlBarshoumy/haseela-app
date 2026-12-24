@@ -205,6 +205,11 @@ jobs:
           $files = @(Get-Content ..\mine.txt)
           $attempts = @()
           $code = 1
+          # 0xC0000005 = access violation. PowerShell بيشوفه مرة بإشارة سالبة
+          # ومرة كرقم غير مُوقَّع، فالاتنين مقبولين. الكود ده مش فشل تست: ده
+          # موت العملية.
+          $crashCodes = @(-1073741819, 3221225477)
+          $firstCrashExit = 0
           # رجعت بلا تقرير = انهيار · ما رجعتش = تعليق اتقطع (shard_verdict.py).
           $state = @{
             shard = ${{ matrix.shard }}
@@ -214,6 +219,7 @@ jobs:
           }
           for ($attempt = 1; $attempt -le 2; $attempt++) {
             Remove-Item $report -ErrorAction SilentlyContinue
+            $attemptStarted = Get-Date
             $outFile = Join-Path $env:RUNNER_TEMP "pytest-out-$attempt.txt"
             $attempts += $outFile
             # مرجع مباشر: مصفوفة من عنصر واحد بتتفك في PowerShell.
@@ -229,10 +235,32 @@ jobs:
             $current["finished_at"] = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
             $current["exit"] = $code
             $state | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 $stateFile
-            if (Test-Path $report) { break }
-            if ($attempt -lt 2) {
+            # انهيار = مفيش تقرير، أو خروج بكود access violation حتى لو فيه
+            # تقرير جزئي. أي حاجة تانية فشل تست عادي وما بتتعادش.
+            $crashed = (-not (Test-Path $report)) -or ($crashCodes -contains $code)
+            if (-not $crashed) { break }
+            if ($attempt -ge 2) { break }
+            # شارد استهلك وقته في المحاولة الأولى ما ينفعش يتعاد: الـjob كله 45
+            # دقيقة، فالإعادة كانت هتقطع التشغيل وتضيع المحاولة الأولى كمان.
+            $spentMinutes = ((Get-Date) - $attemptStarted).TotalMinutes
+            if ($spentMinutes -ge 15) {
+              Write-Host "shard ${{ matrix.shard }} exit $code after $([int]$spentMinutes) min; not retrying (the job timeout would be exceeded)"
+              break
+            }
+            $firstCrashExit = $code
+            if (Test-Path $report) {
+              Write-Host "shard ${{ matrix.shard }} exit $code (access violation) with a report, retrying once"
+            } else {
               Write-Host "shard ${{ matrix.shard }} crashed without a report, retrying once"
             }
+          }
+          # المحاولة الأولى انهارت بانهيار أصلي والتانية وصلت لتقرير: الشارد
+          # بيعدّي، والحالة بتتسجل في الحكم وفي ملخص التشغيل عشان نعرف معدلها.
+          # ممنوع أي إعادة تالتة: سقف المحاولات اتنين.
+          if ($firstCrashExit -ne 0 -and (Test-Path $report)) {
+            $crashPayload = @{ shard = ${{ matrix.shard }}; first_exit = $firstCrashExit; attempts = $attempts.Count }
+            $crashPayload | ConvertTo-Json -Compress | Set-Content -Path (Join-Path $env:RUNNER_TEMP "crash-retry.json") -Encoding utf8
+            Write-Host "::warning::shard ${{ matrix.shard }}: attempt 1 exited $firstCrashExit (native crash), attempt 2 produced a report - the verdict comes from attempt 2 and the crash is counted"
           }
           $code | Out-File -FilePath $codeFile -Encoding ascii
           Copy-Item $attempts[-1] $stableOut -ErrorAction SilentlyContinue
@@ -339,6 +367,21 @@ jobs:
           if recent:
               print("last test files (oldest first): " + ", ".join(recent))
 
+          # انهيار أصلي في المحاولة الأولى ونجاح في التانية: الحكم pass، والحالة
+          # بتتحمل في الـverdict عشان الملخص يعدّها. التحذير اتطبع في خطوة التشغيل.
+          crash_retry = None
+          crash_path = os.path.join(temp, "crash-retry.json")
+          if os.path.exists(crash_path):
+              try:
+                  with open(crash_path, encoding="utf-8") as handle:
+                      crash_retry = json.load(handle)
+              except Exception:
+                  crash_retry = {"shard": ${{ matrix.shard }}, "first_exit": "unreadable"}
+          # العدّاد للحالة اللي عدّت فعلًا بس. شارد انهار في المحاولتين وفيه
+          # تقرير ناقص بيسقط بحكمه، وما ينفعش يتعد في خانة «عدّت بإعادة».
+          if crash_retry is not None and verdict["state"] != "pass":
+              crash_retry = None
+
           # counts-N.json لما فيه تقرير بس؛ ملف أصفار بلا سبب هو أصل اللخبطة.
           if verdict["state"] in ("pass", "failed", "empty_shard"):
               with open(os.path.join("..", "counts-${{ matrix.shard }}.json"), "w") as handle:
@@ -346,6 +389,7 @@ jobs:
           with open(os.path.join("..", "verdict-${{ matrix.shard }}.json"), "w") as handle:
               payload = shard_verdict.payload(verdict)
               payload["ref_sha"] = os.environ.get("PRIVATE_SHA", "")
+              payload["crash_retry"] = crash_retry
               json.dump(payload, handle)
 
           # انهيار معزول: بيعدّي، بس بصوت عالي — الحالة والملف في الحكم والتحذير.
@@ -874,6 +918,44 @@ jobs:
               )
               if verdict.get("message"):
                   print("  " + str(verdict["message"]))
+          # الانهيارات الأصلية اللي عدّت بإعادة المحاولة: عدّاد ظاهر في الملخص
+          # عشان نعرف معدلها بدل ما تتخزن في اللوجات بس.
+          crash_retries = {}
+          for shard in sorted(verdicts):
+              entry = verdicts[shard].get("crash_retry")
+              if entry:
+                  crash_retries[shard] = entry
+          for shard, entry in crash_retries.items():
+              print(
+                  "CRASH RETRY: shard {0} attempt 1 exited {1}; passed on the second attempt".format(
+                      shard, entry.get("first_exit")
+                  )
+              )
+          if crash_retries:
+              print(
+                  "::warning::native crash retries that passed on the second attempt: {0} (shards {1})".format(
+                      len(crash_retries), sorted(crash_retries)
+                  )
+              )
+          else:
+              print("native crash retries that passed on the second attempt: 0")
+          summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_file:
+              try:
+                  with open(summary_file, "a", encoding="utf-8") as handle:
+                      handle.write("### إعادات المحاولة بعد انهيار أصلي\n\n")
+                      handle.write(
+                          "شوارد انهارت في المحاولة الأولى وعدّت في التانية: {0}\n\n".format(
+                              len(crash_retries)
+                          )
+                      )
+                      for shard, entry in crash_retries.items():
+                          handle.write(
+                              "- شارد {0}: كود الخروج {1}\n".format(shard, entry.get("first_exit"))
+                          )
+              except OSError:
+                  print("the run summary could not be written; the counts above are authoritative")
+
           if missing:
               print(f"RESULT: FAIL ({len(missing)} shard(s) reported nothing: {missing})")
               sys.exit(1)
