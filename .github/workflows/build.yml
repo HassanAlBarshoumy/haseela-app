@@ -115,6 +115,27 @@ jobs:
           if (-not (Test-Path $notes)) { Write-Error "missing release notes for ${{ inputs.build_tag }}: $notes"; exit 1 }
           Write-Host "release notes found: $notes"
 
+      # قاعدة صاحب المشروع: «أي برمجة وكتابة كود تكون منمّطة». الحارس القديم
+      # بيحرس سقف المشروع، والسقف بيسيب هامش: اتحسم ٢٦٢ نداء واتضاف ٧١٠ في نفس
+      # اليوم، فالرقم واقف. البوابة دي بتحكم على الدوال اللي اتلمست في التغيير
+      # نفسه، والعدّاد بيمنع النسبة الكلية تنزل. والقاعدة مكتوبة في AGENTS.md
+      # والبوابة بتقراها من هناك.
+      - name: Typing gate on the changed functions
+        shell: pwsh
+        run: |
+          # البوابة بتحكم على الدوال اللي اتلمست في التغيير. لو الـdiff فاضي
+          # (بناء main نفسه) بتحكم على آخر كوميت — مكتوب في السكربت نفسه
+          # ومختبَر في tests/test_typing_gates.py، مش في الـYAML.
+          python src/scripts/typing_diff_gate.py --base origin/main --head "${{ needs.resolve.outputs.sha }}"
+          if ($LASTEXITCODE -ne 0) { Write-Error "a changed function has no annotations: annotate it before building"; exit 1 }
+
+      # نسبة حسم خريطة النداءات ما تنزلش أبدًا. القياس بياخد ~٣٠ ثانية.
+      - name: Call-graph resolution share must not drop
+        shell: pwsh
+        run: |
+          python src/scripts/callgraph_gate.py
+          if ($LASTEXITCODE -ne 0) { Write-Error "call-graph resolution share dropped below the recorded baseline"; exit 1 }
+
       # المثبّت بيعرض نص خام، فالرخصة بتتولّد من LICENSE.md بنص عادي بلا Markdown،
       # من نفس الملف اللي «حول» بيقرأ منه. والكتابة بترميز UTF-8 مع BOM لأن
       # Inno بيقرأ ملف الرخصة كده؛ بدونه يظهر العربي مشوّهًا في صفحة الرخصة.
