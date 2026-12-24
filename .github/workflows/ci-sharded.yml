@@ -688,8 +688,97 @@ jobs:
       - name: Publish verdict keeps the baseline exception narrow
         run: python3 .github/scripts/test_suite_verdict.py
 
+  # بوابتا التنميط وخريطة النداءات كانوا في build.yml بس، فعيوبهم كانت مستترة
+  # لحد أول بناء (٢٤ ديسمبر: رسالة نجاح عربية أسقطت البناء على cp1252). الـjob
+  # ده بيشغّلهم على كل مرجع، فالعيب بيبان على الفرع مش على main ولا على البناء.
+  gates:
+    name: Typing and call-graph gates on this ref
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Verify the private ref exists
+        id: private-ref
+        shell: bash
+        env:
+          REQUESTED_REF: ${{ inputs.ref || github.ref_name }}
+          CI_TOKEN: ${{ secrets.CI_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${REQUESTED_REF}" ]; then
+            echo "::error::مرجع خاص فاضي: مفيش inputs.ref ولا github.ref_name"
+            exit 1
+          fi
+          branch_code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${CI_TOKEN}" \
+            "https://api.github.com/repos/HassanAlBarshoumy/haseela/branches/${REQUESTED_REF}" || echo 000)
+          commit_code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${CI_TOKEN}" \
+            "https://api.github.com/repos/HassanAlBarshoumy/haseela/commits/${REQUESTED_REF}" || echo 000)
+          if [ "${branch_code}" != "200" ] && [ "${commit_code}" != "200" ]; then
+            echo "::error::المرجع '${REQUESTED_REF}' مش موجود في المستودع الخاص (فرع=${branch_code}، commit=${commit_code}). الشرط: الفرع يكون بنفس الاسم على المستودعين — الخاص (haseela) والعام (haseela-app). أشهر سبب: الفرع اتدفع على الخاص بس؛ ادفعه على العام بنفس الاسم. مفيش fallback إلى main."
+            exit 1
+          fi
+          # نحل الاسم لـSHA مرة واحدة. المرجع (main) بيتحرك أثناء التشغيل،
+          # فـcheckout بالاسم بيعني إن كل job شاف شجرة مختلفة — والملخّص ساعتها
+          # بيقارن عدّين من شجرتين ويقول «تستات ضاعت» وهي ما ضاعتش.
+          sha=$(curl -sS -H "Authorization: Bearer ${CI_TOKEN}" \
+            "https://api.github.com/repos/HassanAlBarshoumy/haseela/commits/${REQUESTED_REF}" \
+            | grep -o '"sha": *"[0-9a-f]\{40\}"' | head -1 \
+            | sed 's/.*"\([0-9a-f]\{40\}\)".*/\1/')
+          if [ -z "${sha}" ]; then
+            echo "::error::تعذّر تحويل المرجع '${REQUESTED_REF}' إلى SHA — كل الـjobs لازم تقيس شجرة واحدة معروفة"
+            exit 1
+          fi
+          echo "ref=${REQUESTED_REF}" >> "$GITHUB_OUTPUT"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "المرجع ${REQUESTED_REF} = ${sha}"
+
+      - name: Check out private source with history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: ${{ steps.private-ref.outputs.sha }}
+          path: src
+          # البوابة بتقارن بالـmerge-base مع main، فمحتاجة تاريخ مش كوميت واحد.
+          fetch-depth: 0
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.15"
+
+      # القاعدة على الـdiff بين الفرع وقاعدته، مش بينه وبين رأس main: فرع قديم
+      # ما يتحمّلش ذنب تغييرات main اللي حصلت بعده.
+      - name: Typing gate on the functions this ref changed
+        shell: pwsh
+        run: |
+          $sha = "${{ steps.private-ref.outputs.sha }}"
+          $base = (git -C src merge-base origin/main $sha).Trim()
+          if (-not $base) { Write-Error "مفيش merge-base بين $sha وorigin/main"; exit 1 }
+          Write-Host "typing gate base: $base head: $sha"
+          python src/scripts/typing_diff_gate.py --base $base --head $sha
+          if ($LASTEXITCODE -ne 0) { Write-Error "a changed function has no annotations: annotate it before merging"; exit 1 }
+
+      # العدّاد بيقيس الشجرة كلها، فلو الفرع أقدم من main القياس مش قابل للمقارنة
+      # بسقف main: بنطبعه تقريرًا بنص صريح، والإنفاذ على بوابة main. الفرع اللي
+      # فيه main بيتقاس ويتنفّذ عادي.
+      - name: Call-graph resolution share must not drop
+        shell: pwsh
+        run: |
+          $sha = "${{ steps.private-ref.outputs.sha }}"
+          git -C src merge-base --is-ancestor origin/main $sha
+          if ($LASTEXITCODE -eq 0) {
+            python src/scripts/callgraph_gate.py
+            if ($LASTEXITCODE -ne 0) { Write-Error "call-graph resolution share dropped below the recorded baseline"; exit 1 }
+          } else {
+            Write-Host "الفرع مش حاوٍ main: القياس تقريري مش إنفاذ (الإنفاذ على بوابة main)."
+            python src/scripts/callgraph_gate.py --report-only
+            if ($LASTEXITCODE -ne 0) { Write-Error "callgraph_gate فشل حتى في وضع التقرير"; exit 1 }
+          }
+
   summary:
-    needs: [shard, build-contract]
+    needs: [shard, build-contract, gates]
     if: always()
     runs-on: windows-latest
     timeout-minutes: 15
@@ -700,6 +789,12 @@ jobs:
         if: ${{ needs.build-contract.result != 'success' }}
         run: |
           Write-Error "عقد build.yml مكسور (build-contract: ${{ needs.build-contract.result }}) — شوف تفاصيل الـjob. البناء والنشر في المستودع العام، ونسخة المستودع الخاص مش صالحة."
+          exit 1
+      # بوابتا التنميط والخريطة جزء من الحكم، مش job جانبي بيتجاهله الـsummary.
+      - name: The typing and call-graph gates must pass
+        if: ${{ needs.gates.result != 'success' }}
+        run: |
+          Write-Error "بوابتا التنميط/الخريطة سقطوا (gates: ${{ needs.gates.result }}) — شوف تفاصيل الـjob قبل أي دمج."
           exit 1
       # لا fallback صامت إلى main: لو الفرع المطلوب مش موجود في المستودع
       # الخاص، الشارد بيفشل بصوت عالي بدل ما يجرّب مكانه main ويوهم الوكيل
