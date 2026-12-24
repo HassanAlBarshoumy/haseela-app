@@ -25,6 +25,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
+      # السكربت اللي بيحكم على السويت عايش في المستودع، والوظيفة دي ما كانتش
+      # بتعمل checkout خالص (كانت بتنزّل الأرتيفاكت بس) — فأول تشغيل بعد نقل
+      # الحكم لسكربت سقط بـ"can't open file ...suite_verdict.py" ورفض النشر.
+      - name: Check out the harness (for the suite verdict script)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
       - name: Download the two artifacts of that run
         shell: pwsh
         env:
