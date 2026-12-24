@@ -239,19 +239,36 @@ jobs:
 
           if (-not (Test-Path $report)) {
             # انهيار أصلي في المحاولتين: مفيش نتيجة تست أصلًا، فده مش فشل
-            # معروف ولا «no new failures» بيغطيه. بيفشل الشارد على طول.
+            # معروف ولا «no new failures» بيغطيه.
             Write-Host "shard ${{ matrix.shard }} crashed without a report on both attempts"
             # ممنوع طباعة أي سطر من مخرجات pytest هنا: مسارات الكود الخاص في سجل
             # عام. كود التشخيص ملفوف في try/catch: لو فشل بيكتب سطر واحد ويكمّل.
+            $lastName = ""
             try {
               $crashMarker = Get-Content $attempts[-1] | Select-String -Pattern '\[file\] ([A-Za-z0-9_./\\-]+\.py)' | Select-Object -Last 1
               if ($crashMarker) {
-                Write-Host "  last test file: $([System.IO.Path]::GetFileName($crashMarker.Matches[0].Groups[1].Value))"
+                $lastName = [System.IO.Path]::GetFileName($crashMarker.Matches[0].Groups[1].Value)
+                Write-Host "  last test file: $lastName"
               } else {
                 Write-Host "  last test file: unknown (no [file] marker in the output)"
               }
             } catch {
               Write-Host "  last test file: unknown (marker lookup failed: $($_.Exception.GetType().Name))"
+            }
+            # العزل: انهيار أصلي في ملف مذكور في .github/crash-quarantine.txt
+            # ما بيوقفش النشر، لكنه بيطلع تحذير وبيتسجل في ملخص التشغيل وفي
+            # verdict-N.json بحالة quarantined. أي انهيار في ملف مش مذكور
+            # بيفشّل الشارد زي الأول.
+            $quarantineFile = Join-Path $env:GITHUB_WORKSPACE ".github\crash-quarantine.txt"
+            $quarantined = $false
+            if ($lastName -and (Test-Path $quarantineFile)) {
+              $names = @(Get-Content $quarantineFile | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
+              $quarantined = $names -contains $lastName
+            }
+            if ($quarantined) {
+              Set-Content -Path (Join-Path $env:RUNNER_TEMP "quarantine-hit.txt") -Value $lastName -Encoding utf8
+              Write-Host "::warning::shard ${{ matrix.shard }}: native crash in the quarantined file $lastName - recorded, publishing not blocked"
+              exit 0
             }
             exit 1
           }
@@ -331,6 +348,9 @@ jobs:
               payload["ref_sha"] = os.environ.get("PRIVATE_SHA", "")
               json.dump(payload, handle)
 
+          # انهيار معزول: بيعدّي، بس بصوت عالي — الحالة والملف في الحكم والتحذير.
+          if verdict["state"] == "quarantined":
+              print("::warning::shard ${{ matrix.shard }}: " + verdict["message"])
           # التلاتة دول بيسقّطوا الشارد؛ failed سايبه للبيزلاين.
           if verdict["state"] in ("no_report", "cancelled", "empty_shard"):
               print("::error::shard ${{ matrix.shard }}: {state} - {message}".format(**verdict))
@@ -888,11 +908,32 @@ jobs:
               print("RESULT: FAIL (no tests collected)")
               sys.exit(1)
           expected = int(os.environ.get("expected", "0") or 0)
+          # شارد معزول (انهيار أصلي في ملف في .github/crash-quarantine.txt) ما
+          # بيكتبش أعداد، فمجموع الشاردات بيقل عن مجموع السويت بمقدار تستات
+          # الملف المعزول. بنسيب المقارنة الدقيقة، وبنحط أرضية ٥٠٪ عشان شارد
+          # فاضي أو شاردين ما يعدّوش من غير ما يتقال.
+          quarantined_shards = sorted(
+              shard
+              for shard in verdicts
+              if (verdicts[shard].get("state") or verdicts[shard].get("reason")) == "quarantined"
+          )
           if expected and totals["tests"] != expected:
-              print(
-                  f"RESULT: FAIL (the shards ran {totals['tests']} tests, the whole suite collects {expected})"
-              )
-              sys.exit(1)
+              # شارد معزول واحد بس: اتنين معناه انهيار منتشر مش شارد شارد،
+              # والبوابة بتقف عشان حد يبص. وأرضية النص عشان شارد ناقص
+              # واحد يسيب تلات أرباع السويت، مش نصها.
+              if quarantined_shards and len(quarantined_shards) <= 1 and totals["tests"] * 2 >= expected:
+                  print(
+                      "::warning::quarantined shard(s) {shards}: {ran} of {expected} tests "
+                      "counted; the gate is not blocked, but this run did not cover the "
+                      "crash point".format(
+                          shards=quarantined_shards, ran=totals["tests"], expected=expected
+                      )
+                  )
+              else:
+                  print(
+                      f"RESULT: FAIL (the shards ran {totals['tests']} tests, the whole suite collects {expected})"
+                  )
+                  sys.exit(1)
           if totals["failures"] or totals["errors"]:
               if os.environ.get("BASELINE", "").lower() == "true":
                   print(

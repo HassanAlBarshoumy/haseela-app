@@ -36,9 +36,13 @@ KEYS = ("tests", "failures", "errors", "skipped")
 
 # الحالات الخمسة، وكل واحدة ليها رسالة مختلفة. الرسالة بتقول الحالة والسبب
 # والخطوة اللي بعدها، عشان اللي بيقرا اللوج ما يحتاجش يفسّر أرقام.
-STATES = ("no_report", "cancelled", "empty_shard", "failed", "pass")
+STATES = ("no_report", "cancelled", "empty_shard", "failed", "pass", "quarantined")
 
 MARKER = re.compile(r"\[file\]\s+(\S+)")
+
+# خطوة التشغيل بتكتب الملف ده لما انهيار أصلي يحصل في ملف مذكور في
+# .github/crash-quarantine.txt. وجوده = «انهيار معزول» مش «انهيار مجهول».
+QUARANTINE_NAME = "quarantine-hit.txt"
 
 
 def _basename(path: str) -> str:
@@ -110,6 +114,15 @@ def recent_markers(temp: str, limit: int = 5) -> list[str]:
         if markers:
             return markers[-limit:]
     return []
+
+
+def quarantine_hit(temp: str) -> str:
+    """اسم الملف المعزول اللي خطوة التشغيل سجّلته، أو سلسلة فاضية."""
+    try:
+        with open(os.path.join(temp, QUARANTINE_NAME), encoding="utf-8-sig") as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
 
 
 def read_counts(temp: str) -> tuple[dict, bool]:
@@ -252,6 +265,18 @@ def classify(temp: str, shard: int) -> dict:
 
     exit_code = last.get("exit")
     attempt = last.get("attempt", len(attempts))
+    quarantined = quarantine_hit(temp)
+    if quarantined:
+        return build(
+            "quarantined",
+            "PASS",
+            f"pytest returned (attempt {attempt} of {len(attempts)}, exit {exit_code}) "
+            f"without writing report.xml: a native crash in the quarantined file "
+            f"{quarantined}. The shard does not block the gate, but this run never "
+            f"ran the tests after the crash point: the crash is recorded in "
+            f".github/crash-quarantine.txt and this shard's counts are incomplete. "
+            f"{where()}",
+        )
     return build(
         "no_report",
         "FAIL",

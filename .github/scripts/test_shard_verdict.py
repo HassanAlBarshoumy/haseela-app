@@ -106,6 +106,14 @@ def fixture(name: str) -> str:
         state(temp, [attempt(1, True, 0)])
         write_report(temp, tests=2174)
         out(temp, 1, ["tests/test_a.py"])
+    elif name == "quarantined":
+        # انهيار أصلي في ملف مذكور في .github/crash-quarantine.txt: خطوة
+        # التشغيل كتبت quarantine-hit.txt، فالحكم quarantined مش no_report.
+        state(temp, [attempt(1, True, 3221225477), attempt(2, True, 3221225477)])
+        out(temp, 1, ["tests/test_a.py", "tests/test_crashy.py"])
+        out(temp, 2, ["tests/test_a.py", "tests/test_crashy.py"],
+            "Windows fatal exception: access violation")
+        write(os.path.join(temp, "quarantine-hit.txt"), "test_crashy.py\n")
     elif name == "no_state_but_report":
         # نسخة قديمة من الـworkflow بلا shard-state.json: التقرير لوحده يكفي.
         write_report(temp, tests=10, failures=1)
@@ -178,6 +186,66 @@ def cap_problems() -> list[str]:
     return problems
 
 
+def quarantine_problems() -> list[str]:
+    """العزل: ملف واحد في القائمة، وانهيار ملف تاني لسه بيفشّل الشارد.
+
+    الفحص نصي على الـworkflow لأن الحكم في shard_verdict بياخد quarantine-hit.txt
+    كمسلّمة: اللي بيقرر إن الانهيار يستاهل عزل هو خطوة PowerShell، فلازم
+    تتأكد إن شرط المطابقة والـexit 1 التاني لسه موجودين.
+    """
+    problems = []
+    sharded = os.path.join(REPO, ".github", "workflows", "ci-sharded.yml")
+    with open(sharded, encoding="utf-8") as handle:
+        text = handle.read()
+
+    # القائمة نفسها: ملف واحد بس، واسم ملف مش مسار.
+    listing = os.path.join(REPO, ".github", "crash-quarantine.txt")
+    if not os.path.exists(listing):
+        return ["the crash quarantine list is missing"]
+    entries = [
+        line.strip()
+        for line in open(listing, encoding="utf-8")
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    if len(entries) != 1:
+        problems.append(
+            f"the crash quarantine list holds {len(entries)} entries, expected 1: "
+            "every extra line is a test that never runs on the gate"
+        )
+    for entry in entries:
+        if "/" in entry or "\\" in entry or not entry.endswith(".py"):
+            problems.append(f"the quarantine entry {entry!r} must be a bare .py file name")
+
+    body = step_body(sharded, "Run tests (names of failures only)")
+    if not body:
+        return problems + ["the shard's Run tests step is missing"]
+    if "$names -contains $lastName" not in body:
+        problems.append("the crash step no longer matches the last file against the list")
+    if "$lastName -and" not in body:
+        problems.append(
+            "the crash step no longer requires a known last file: an unnamed crash would "
+            "read as quarantined"
+        )
+    quarantine_at = body.find("if ($quarantined)")
+    exit_after = body.find("exit 1", quarantine_at)
+    if quarantine_at < 0:
+        problems.append("the crash step has no quarantined branch")
+    elif exit_after < 0:
+        problems.append(
+            "a crash that is not quarantined no longer fails the shard: exit 1 is gone"
+        )
+    if "quarantine-hit.txt" not in body:
+        problems.append("the crash step no longer records quarantine-hit.txt")
+
+    # الملخص: أرضية النص بتحتاج شارد معزول واحد على الأكثر.
+    if "len(quarantined_shards) <= 1" not in text:
+        problems.append(
+            "the summary tolerates more than one quarantined shard: a systemic crash would "
+            "read as a clean run"
+        )
+    return problems
+
+
 def main() -> int:
     temps = {name: fixture(name) for name in (
         "crash",
@@ -187,6 +255,7 @@ def main() -> int:
         "failed",
         "pass",
         "no_state_but_report",
+        "quarantined",
     )}
     verdicts = {name: shard_verdict.classify(temp, 1) for name, temp in temps.items()}
 
@@ -270,6 +339,21 @@ def main() -> int:
     # ١٠) سقف خطوة التشغيل: أقل من سقف الـjob، والقيمة اللي السكربت بيسجّلها في
     # الحالة هي نفسها اللي في الـworkflow - وإلا الرسالة بتقول رقم مش حقيقي.
     for problem in cap_problems():
+        FAILURES.append(problem)
+
+    # ١١) العزل: انهيار في ملف في القائمة بيعدّي بحالة quarantined، والملف
+    # بيتقال في الرسالة. وانحداره إن حد يشيل الشرط فيرجع no_report.
+    check(verdicts["quarantined"]["state"] == "quarantined",
+          "a crash in a quarantined file must be quarantined")
+    check(verdicts["quarantined"]["status"] == "PASS",
+          "a quarantined shard must not block the gate")
+    check("test_crashy.py" in verdicts["quarantined"]["message"],
+          "the quarantined message must name the file")
+    check(verdicts["quarantined"]["reason"] == "quarantined",
+          "a quarantined verdict must keep its own reason")
+    check(verdicts["crash"]["state"] == "no_report",
+          "the same crash without the quarantine marker must stay a failure")
+    for problem in quarantine_problems():
         FAILURES.append(problem)
 
     for temp in temps.values():
