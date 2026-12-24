@@ -386,6 +386,7 @@ jobs:
             --include-data-files=third_party/construct/*.py=third_party/construct/ `
             --include-data-files=third_party/construct/lib/*.py=third_party/construct/lib/ `
             --include-data-file=dictionary.db=dictionary.db `
+            --include-data-file=models_manifest.json=models_manifest.json `
             --include-data-file=NOTICE.dictionary.txt=NOTICE.dictionary.txt `
             --include-data-file=_relay_key.txt=_relay_key.txt `
             --include-package-data=vosk `
