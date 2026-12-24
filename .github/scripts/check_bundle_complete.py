@@ -558,10 +558,14 @@ def check_local_scripts(build_yml: pathlib.Path, ps1: pathlib.Path, bat: pathlib
     if not build_yml.is_file() or not ps1.is_file():
         return []
     wanted = _flag_keys(build_yml.read_text(encoding="utf-8"))
-    have = _flag_keys(ps1.read_text(encoding="utf-8"))
-    problems = [f"{ps1.name} ناقص فلاج موجود في build.yml: {key}" for key in sorted(wanted - have)]
-    if bat.is_file() and "build_nuitka.ps1" not in bat.read_text(encoding="utf-8"):
-        problems.append(f"{bat.name} مش بينادي build_nuitka.ps1 — نسختين من نفس الفلاجز بتفترقا")
+    problems: list[str] = []
+    for script in (ps1, bat):
+        if not script.is_file():
+            continue
+        have = _flag_keys(script.read_text(encoding="utf-8"))
+        problems += [
+            f"{script.name} ناقص فلاج موجود في build.yml: {key}" for key in sorted(wanted - have)
+        ]
     return problems
 
 

@@ -238,18 +238,25 @@ def case_local_script_drift() -> None:
     root = tempfile.mkdtemp(prefix="guard-local-")
     try:
         build_yml = os.path.join(root, "build.yml")
-        ps1 = os.path.join(root, "build.ps1")
-        bat = os.path.join(root, "build.bat")
-        write(build_yml, "python -m nuitka --include-qt-plugins=multimedia --include-data-file=x.db=x.db main.py\n")
+        ps1 = os.path.join(root, "build_nuitka.ps1")
+        bat = os.path.join(root, "build_nuitka.bat")
+        flag = "--include-qt-plugins=multimedia"
+        write(build_yml, f"python -m nuitka {flag} --include-data-file=x.db=x.db main.py\n")
         write(ps1, "python -m nuitka --include-data-file=x.db=x.db main.py\n")
-        write(bat, "python -m nuitka main.py\n")
+        write(bat, "python -m nuitka --include-data-file=x.db=x.db main.py\n")
         problems = guard.check_local_scripts(
             __import__("pathlib").Path(build_yml), __import__("pathlib").Path(ps1), __import__("pathlib").Path(bat)
         )
-        check(any("include-qt-plugins" in item for item in problems), "فلاج ناقص في السكربت المحلي عدّى")
-        check(any("build_nuitka.ps1" in item for item in problems), "bat مش بينادي ps1 عدّى")
-        write(ps1, "python -m nuitka --include-qt-plugins=multimedia --include-data-file=x.db=x.db main.py\n")
-        write(bat, "powershell -File build_nuitka.ps1\n")
+        check(
+            any("build_nuitka.ps1" in item and "include-qt-plugins" in item for item in problems),
+            "فلاج ناقص في الـps1 عدّى",
+        )
+        check(
+            any("build_nuitka.bat" in item and "include-qt-plugins" in item for item in problems),
+            "فلاج ناقص في الـbat عدّى",
+        )
+        for path in (ps1, bat):
+            write(path, f"python -m nuitka {flag} --include-data-file=x.db=x.db main.py\n")
         problems = guard.check_local_scripts(
             __import__("pathlib").Path(build_yml), __import__("pathlib").Path(ps1), __import__("pathlib").Path(bat)
         )
@@ -280,7 +287,7 @@ def main() -> int:
         ("إضافات Qt الناقصة بتفشل", case_qt_plugins),
         ("الـzip لازم يطابق التوزيع", case_zip_parity),
         ("تغطية build.yml للملفات الجذرية", case_build_yml_coverage),
-        ("السكربت المحلي لازم يطابق build.yml", case_local_script_drift),
+        ("السكربتان المحليان لازم يطابقوا build.yml", case_local_script_drift),
         ("المسح مش أعمى على المصدر الحقيقي", case_scan_is_not_blind),
     ]
     for title, case in cases:
