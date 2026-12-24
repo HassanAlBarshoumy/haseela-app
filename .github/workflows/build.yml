@@ -605,8 +605,6 @@ jobs:
             "src/dist/main.dist/sherpa_onnx",
             "src/dist/main.dist/resources",
             "src/dist/main.dist/resources/changelog.json",
-            "src/dist/main.dist/resources/help_en.html",
-            "src/dist/main.dist/locales/en/LC_MESSAGES/haseela.mo",
             "src/dist/main.dist/bin/HaseelaActivate.exe",
             "src/dist/main.dist/lib/UniversalSpeech/UniversalSpeech.dll",
             "src/dist/main.dist/lib/UniversalSpeech/nvdaControllerClient.dll",
