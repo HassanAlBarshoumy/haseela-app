@@ -39,6 +39,10 @@ REQUIRED: tuple[tuple[str, str], ...] = (
         "حزم موديولات construct/lib الـ.py",
         "--include-data-files=third_party/construct/lib/*.py=third_party/construct/lib/",
     ),
+    (
+        "يشحن سجل النماذج: model_registry بيقراه من مجلد التطبيق وقت التشغيل",
+        "--include-data-file=models_manifest.json=models_manifest.json",
+    ),
     ("الحارس يطلب إشعار الترخيص في الحزمة", "src/dist/main.dist/third_party/NOTICE"),
     ("حارس مقارنة مجموعات third_party", "third_party is incomplete in the bundle"),
     ("حارس استيراد موديولات third_party", "Prove the bundled third_party modules import"),
