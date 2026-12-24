@@ -873,9 +873,39 @@ jobs:
           }
           Write-Host "bundled qtbase_ar.qm: $($info.Length) bytes"
 
+      # الحارس النهائي: كل ملف التطبيق بيقراه وقت التشغيل لازم يكون في الناتج
+      # المبني نفسه — مش في نص السكربت. الطبقة الأولى (check_build_contract.py
+      # وtests/test_models_manifest_ships.py) بتقول «النية مكتوبة»؛ دي بتقول
+      # «الملف فعلًا جوّه». غلطة models_manifest.json في بيتا ٤٧ عدّت الأولى لأنها
+      # ما كانتش موجودة أصلًا، والتانية هي اللي كانت هتمسكها.
+      #
+      # بتقارن بقايمة مستخرَجة من الكود نفسه (AST)، وبمجلدات البيانات كاملة،
+      # وبجدول استيراد كل ثنائي في الحزمة، وبإضافات Qt — وتفشل البناء بالاسم.
+      - name: Check the bundle is complete
+        shell: pwsh
+        run: |
+          python .github/scripts/check_bundle_complete.py `
+            --source src `
+            --dist src/dist/main.dist `
+            --build-yml .github/workflows/build.yml `
+            --local-scripts src/build_nuitka.ps1,src/build_nuitka.bat
+          if ($LASTEXITCODE -ne 0) { Write-Error "the built bundle is missing files the app reads at runtime"; exit 1 }
+
       - name: Zip portable distribution folder
         shell: pwsh
         run: Compress-Archive -Path src/dist/main.dist/* -DestinationPath haseela-windows-portable.zip -Force
+
+      # الخطوة اللي فوق بتفحص المجلد؛ دي بتفحص اللي هيتنشر فعلًا. الفرق بين
+      # الاتنين حقيقي: الضغط بيفلت ملفات، والمستخدم بياخد الـzip مش المجلد.
+      - name: Check the published zip matches the bundle
+        shell: pwsh
+        run: |
+          python .github/scripts/check_bundle_complete.py `
+            --source src `
+            --dist src/dist/main.dist `
+            --zip haseela-windows-portable.zip `
+            --quiet
+          if ($LASTEXITCODE -ne 0) { Write-Error "the published zip is missing files from the built bundle"; exit 1 }
 
       # الأرتيفاكت لازم يطلع مسطّح: لو رفعنا مسارين من مجلدين مختلفين،
       # upload-artifact بيحفظ الشجرة نسبةً لـsrc، فالمثبّت ينزل في

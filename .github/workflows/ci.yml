@@ -48,6 +48,11 @@ jobs:
       - name: Publish verdict keeps the baseline exception narrow
         run: python3 .github/scripts/test_suite_verdict.py
 
+      # الحارس اللي ما بيفشلش على مدخل غلط أعمى بصمت: كل حالة هنا شجرة وهمية
+      # ناقصة لازم تفشل، وشجرة كاملة لازم تعدّي.
+      - name: The bundle guard fails on a missing file and passes on a full one
+        run: python3 .github/scripts/test_check_bundle_complete.py
+
   test:
     needs: build-contract
     runs-on: windows-latest

@@ -54,3 +54,8 @@ jobs:
               sys.exit(1)
           print("PASS: كل ملفات workflow YAML صالحة.")
           PY
+
+      # الحارس اللي ما بيفشلش على مدخل غلط أعمى بصمت: كل حالة هنا شجرة وهمية
+      # ناقصة لازم تفشل، وشجرة كاملة لازم تعدّي. بلا سر وبلا مصدر خاص.
+      - name: The bundle guard fails on a missing file and passes on a full one
+        run: python3 .github/scripts/test_check_bundle_complete.py

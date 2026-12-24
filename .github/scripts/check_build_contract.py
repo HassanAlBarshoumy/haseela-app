@@ -46,6 +46,10 @@ REQUIRED: tuple[tuple[str, str], ...] = (
     ("الحارس يطلب إشعار الترخيص في الحزمة", "src/dist/main.dist/third_party/NOTICE"),
     ("حارس مقارنة مجموعات third_party", "third_party is incomplete in the bundle"),
     ("حارس استيراد موديولات third_party", "Prove the bundled third_party modules import"),
+    (
+        "الحارس النهائي على الناتج المبني (بيمسك أي ملف الكود بيقراه ومش في الحزمة)",
+        "check_bundle_complete.py",
+    ),
     ("مسار النشر موجود", "publish_tag"),
     ("صلاحية الكتابة للنشر", "contents: write"),
     ("الفحص بيتنادى كـjob مطلوب قبل البناء", "uses: ./.github/workflows/ci-sharded.yml"),
@@ -154,6 +158,28 @@ def structural_checks(path: pathlib.Path) -> list[str]:
         problems.append("مفيش خطوة اسمها «Verify build output»")
     elif "src/dist/main.dist/third_party/NOTICE" not in verify_run:
         problems.append("خطوة «Verify build output» مش بتطلب third_party/NOTICE")
+
+    # ترتيب الحارس النهائي: لازم يفحص الناتج المبني قبل ما يتحوّل لـzip، وإلا
+    # الحزمة المكسورة تبقى هي اللي تتنشر. الوجود بلا ترتيب مش حماية.
+    step_names = [
+        str(step.get("name", ""))
+        for step in (build or {}).get("steps", []) or []
+        if isinstance(step, dict)
+    ]
+    bundle_index = next(
+        (i for i, name in enumerate(step_names) if name == "Check the bundle is complete"), None
+    )
+    zip_index = next(
+        (i for i, name in enumerate(step_names) if name == "Zip portable distribution folder"), None
+    )
+    if bundle_index is None:
+        problems.append("مفيش خطوة اسمها «Check the bundle is complete» جوه الـjob «build»")
+    if zip_index is None:
+        problems.append("مفيش خطوة اسمها «Zip portable distribution folder» جوه الـjob «build»")
+    if bundle_index is not None and zip_index is not None and bundle_index > zip_index:
+        problems.append(
+            "«Check the bundle is complete» لازم تيجي قبل «Zip portable distribution folder»"
+        )
 
     return problems
 
