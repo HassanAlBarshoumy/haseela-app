@@ -44,6 +44,10 @@ jobs:
       - name: The three zero-count failure states stay apart
         run: python3 .github/scripts/test_shard_verdict.py
 
+      # حارس حكم النشر: ``skipped`` مسموح لـ``baseline-integrity`` وحده.
+      - name: Publish verdict keeps the baseline exception narrow
+        run: python3 .github/scripts/test_suite_verdict.py
+
   test:
     needs: build-contract
     runs-on: windows-latest
