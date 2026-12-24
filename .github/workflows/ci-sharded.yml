@@ -474,8 +474,8 @@ jobs:
               # الحكم الكامل، مش أصفار بلا سبب.
               with open(verdict_path, "w") as handle:
                   payload = shard_verdict.payload(verdict)
-              payload["ref_sha"] = os.environ.get("PRIVATE_SHA", "")
-              json.dump(payload, handle)
+                  payload["ref_sha"] = os.environ.get("PRIVATE_SHA", "")
+                  json.dump(payload, handle)
               sys.exit(1)
 
           unknown = {}
