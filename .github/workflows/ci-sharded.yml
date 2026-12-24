@@ -696,6 +696,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
+      - name: Check out harness repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Verify the private ref exists
         id: private-ref
         shell: bash
@@ -747,6 +749,13 @@ jobs:
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: "3.15"
+
+      # قائمة ملفات الحزمة في build.yml كانت بتتفحص بعد ٢٥ دقيقة بناء، فملف
+      # اتشال من المستودع (help_en.html) أسقط البناء مرتين. الفحص هنا بيقرا
+      # نفس القائمة ويتأكد إنها مطابقة للمستودع، في ثانية.
+      - name: Bundle manifest matches the repository
+        shell: bash
+        run: python3 .github/scripts/check_bundle_manifest.py
 
       # القاعدة على الـdiff بين الفرع وقاعدته، مش بينه وبين رأس main: فرع قديم
       # ما يتحمّلش ذنب تغييرات main اللي حصلت بعده.
