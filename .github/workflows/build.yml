@@ -563,7 +563,10 @@ jobs:
           Copy-Item src/resources/barq/*.dll src/dist/main.dist/resources/barq/ -Force
           New-Item -ItemType Directory -Force src/dist/main.dist/bin | Out-Null
           if (Test-Path src/bin/HaseelaActivate.exe) {
-            Copy-Item src/bin/HaseelaActivate.exe src/dist/main.dist/bin/HaseelaActivate.exe -Force
+            # كل ما في src/bin يروح الحزمة: المرافق وختم بنائه اللي بيتولّد معه
+            # في خطوة البناء. فحص اكتمال الحزمة بيتوقّع مرآة bin/ كاملة، وكان
+            # الختم بيتولّد في المصدر وما بيتنسخش، فالبناء يسقط بعد نص ساعة.
+            Copy-Item src/bin/* src/dist/main.dist/bin/ -Force
           } else {
             Write-Warning "src/bin/HaseelaActivate.exe not found; activation will be disabled in this build."
           }
