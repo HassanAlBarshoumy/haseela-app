@@ -67,7 +67,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: private-tests-sharded-${{ inputs.ref || github.ref_name }}
+  # اسم الـworkflow جوه الـgroup: build.yml بينادي الملف ده كـworkflow_call بنفس
+  # inputs.ref، فمن غير الاسم كان بناء شغال بيتلغي لما حد يبعت بوابة على نفس
+  # الـsha — يعني إصدار بيتقتل عشان حد عمل dispatch.
+  group: private-tests-sharded-${{ github.workflow }}-${{ inputs.ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -862,20 +865,11 @@ jobs:
           import os
           import sys
 
-          # الرسالة عربية، ووحدة تحكم ويندوز (cp1252) بترمي UnicodeEncodeError
-          # على النجاح نفسه — نفس اللي اتصلح في scripts/.
-          for stream in (sys.stdout, sys.stderr):
-              reconfigure = getattr(stream, "reconfigure", None)
-              if reconfigure is not None:
-                  reconfigure(encoding="utf-8", errors="replace")
-
           shas = {}
-          verdicts = {}
           for path in glob.glob(os.path.join("reports", "**", "verdict-*.json"), recursive=True):
               with open(path, encoding="utf-8") as handle:
                   verdict = json.load(handle)
               shas[verdict.get("shard")] = verdict.get("ref_sha") or ""
-              verdicts[verdict.get("shard")] = verdict
           if not shas:
               print("::error::مفيش verdict لأي شارد — مش ممكن نعرف الشجرة اللي اتفحصت")
               sys.exit(1)
@@ -884,15 +878,6 @@ jobs:
               print("::error::الشوارد قاست شجر مختلفة: {0} — التشغيل مش قابل للمقارنة".format(shas))
               sys.exit(1)
           print("the shards measured {0}".format(distinct[0]))
-          # عدّاد الانهيار: شارد احتاج إعادة محاولة = انهيار أصلي (مفيش تقرير
-          # في المحاولة الأولى). الرقم ده هو اللي بيقول «متقطع» بكم في الأسبوع
-          # بدل ما تفضل كلمة. العزل مش إصلاح، والعدّاد بيورينا حجم المشكلة.
-          retried = sorted(
-              str(shard) for shard, verdict in verdicts.items() if len(verdict.get("attempts") or []) > 1
-          )
-          print("شاردات احتاجت إعادة محاولة: {0}".format(len(retried)))
-          if retried:
-              print("  " + "، ".join(retried))
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
               handle.write("sha={0}\n".format(distinct[0]))
 
