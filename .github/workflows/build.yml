@@ -391,6 +391,9 @@ jobs:
           python -m nuitka `
             --standalone `
             --nofollow-import-to=pymupdf `
+            --nofollow-import-to=pytest `
+            --nofollow-import-to=_pytest `
+            --nofollow-import-to=pygments `
             --include-data-files=$pymupdfDir\*.py=pymupdf/ `
             --include-data-files=$pymupdfDir\*.pyd=pymupdf/ `
             --include-data-files=$pymupdfDir\*.dll=pymupdf/ `
