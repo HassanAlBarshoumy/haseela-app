@@ -783,8 +783,10 @@ jobs:
           $sha = "${{ steps.private-ref.outputs.sha }}"
           $base = (git -C src merge-base origin/main $sha).Trim()
           if (-not $base) { Write-Error "مفيش merge-base بين $sha وorigin/main"; exit 1 }
-          $toolChanged = (git -C src diff --name-only $base $sha -- tools/kharita.py).Trim()
-          $baselineChanged = (git -C src diff --name-only $base $sha -- tests/callgraph_baseline.json).Trim()
+          # [bool] مش .Trim(): git diff بيرجّع null لما مفيش اختلاف، والـnull
+          # مالوش .Trim() فبيفشل بلا معنى على فرع نضيف.
+          $toolChanged = [bool](git -C src diff --name-only $base $sha -- tools/kharita.py)
+          $baselineChanged = [bool](git -C src diff --name-only $base $sha -- tests/callgraph_baseline.json)
           $gateArgs = @()
           if ($toolChanged) {
             if (-not $baselineChanged) {
