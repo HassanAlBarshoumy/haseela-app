@@ -772,13 +772,31 @@ jobs:
       # العدّاد بيقيس الشجرة كلها، فلو الفرع أقدم من main القياس مش قابل للمقارنة
       # بسقف main: بنطبعه تقريرًا بنص صريح، والإنفاذ على بوابة main. الفرع اللي
       # فيه main بيتقاس ويتنفّذ عادي.
+      #
+      # استثناء واحد معلن، ومفيش تاني: الفرع بيغيّر `tools/kharita.py` **ومعاه**
+      # `tests/callgraph_baseline.json` معاد قياسه في نفس الكوميت. يعني تغيير
+      # الأداة هو المقصود، والسقف اتقاس بالأداة الجديدة. تغيير أداة بلا سقف
+      # جديد بيفشل هنا بالنص ده — لأن أداة قديمة بتدي رقمًا مقنعًا غلط.
       - name: Call-graph resolution share must not drop
         shell: pwsh
         run: |
           $sha = "${{ steps.private-ref.outputs.sha }}"
+          $base = (git -C src merge-base origin/main $sha).Trim()
+          if (-not $base) { Write-Error "مفيش merge-base بين $sha وorigin/main"; exit 1 }
+          $toolChanged = (git -C src diff --name-only $base $sha -- tools/kharita.py).Trim()
+          $baselineChanged = (git -C src diff --name-only $base $sha -- tests/callgraph_baseline.json).Trim()
+          $gateArgs = @()
+          if ($toolChanged) {
+            if (-not $baselineChanged) {
+              Write-Error "tools/kharita.py اتغيّر بلا tests/callgraph_baseline.json في نفس الكوميت: قِس السقف بالأداة الجديدة وحدّثه، أو ارجع الأداة زي main."
+              exit 1
+            }
+            Write-Host "tools/kharita.py اتغيّر مع سقف معاد قياسه في نفس الكوميت: البوابة بتقبل التغيير مسنودًا بقياس جديد."
+            $gateArgs += "--allow-tool-change"
+          }
           git -C src merge-base --is-ancestor origin/main $sha
           if ($LASTEXITCODE -eq 0) {
-            python src/scripts/callgraph_gate.py
+            python src/scripts/callgraph_gate.py @gateArgs
             if ($LASTEXITCODE -ne 0) { Write-Error "call-graph resolution share dropped below the recorded baseline"; exit 1 }
           } else {
             Write-Host "الفرع مش حاوٍ main: القياس تقريري مش إنفاذ (الإنفاذ على بوابة main)."
