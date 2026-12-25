@@ -518,6 +518,33 @@ jobs:
           Remove-Item -LiteralPath "src/_relay_key.py" -Force -ErrorAction SilentlyContinue
           Remove-Item -LiteralPath "src/_relay_key.txt" -Force -ErrorAction SilentlyContinue
 
+      # ملفات Qt Pdf مش مستخدمة: التطبيق بيقرا PDF بـpymupdf مش بـQtPdf.
+      # مفيش ``PySide6/QtPdf.pyd`` في الحزمة أصلًا (يعني مفيش استيراد لـ
+      # ``PySide6.QtPdf``)، و``qt6pdf.dll`` بيتستورد من إضافة ``qpdf`` بس
+      # حسب جدول استيراد الـPE، فالملفين لازم يطلعوا مع بعض في نفس الخطوة.
+      # الحذف هنا (قبل التشغيل التجريبي وقبل الـzip وقبل الـInno) عشان
+      # التشغيل التجريبي والحراس اللي بعده يثبتوا إن الحزمة شغالة من غيرهم.
+      # لو الملف مش موجود قبل الحذف، البناء يفشل: ده معناه إن شكل الحزمة
+      # اتغير والخطوة بقت بلا فايدة، ومش عايزينها تعدّي بصمت.
+      - name: Prune unused Qt Pdf files
+        shell: pwsh
+        run: |
+          $prune = @(
+            "src/dist/main.dist/qt6pdf.dll",
+            "src/dist/main.dist/PySide6/qt-plugins/imageformats/qpdf.dll"
+          )
+          $freed = 0
+          foreach ($p in $prune) {
+            if (-not (Test-Path -LiteralPath $p)) {
+              Write-Error "prune target missing before pruning: $p"
+              exit 1
+            }
+            $freed += (Get-Item -LiteralPath $p).Length
+            Remove-Item -LiteralPath $p -Force
+            Write-Host "pruned: $p"
+          }
+          Write-Host ("pruned-bytes: {0}" -f $freed)
+
       # Nuitka intentionally skips DLLs and executables inside its data dirs
       # (it treats them as code), so the screen-reader helper DLLs that
       # UniversalSpeechEngine loads at runtime are copied in explicitly.
