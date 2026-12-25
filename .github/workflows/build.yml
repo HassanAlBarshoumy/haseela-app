@@ -543,14 +543,6 @@ jobs:
             Remove-Item -LiteralPath $p -Force
             Write-Host "pruned: $p"
           }
-          # pymupdf بيتشحن كمصادر .py؛ الكاش .pyc جنبه زيادة صافية (بيتولد
-          # تاني أول استيراد). بيتا ٥٠ شحنت 11 ملف كاش بحجم 5,171,253 بايت.
-          $pyc = "src/dist/main.dist/pymupdf/__pycache__"
-          if (Test-Path -LiteralPath $pyc) {
-            $freed += (Get-ChildItem -LiteralPath $pyc -File | Measure-Object -Property Length -Sum).Sum
-            Remove-Item -LiteralPath $pyc -Recurse -Force
-            Write-Host "pruned: $pyc"
-          }
           Write-Host ("pruned-bytes: {0}" -f $freed)
 
       # Nuitka intentionally skips DLLs and executables inside its data dirs
@@ -893,6 +885,22 @@ jobs:
             exit 1
           }
           Write-Host ("smoke-launch-key-ok: " + $sourceLine[0].Trim())
+
+      # كاش pymupdf بيتولد من جديد مع التشغيل التجريبي (التطبيق بيستورد
+      # pymupdf فيولّد .pyc جنبه)، فحذفه قبل التشغيل كان بلا فايدة. بيتشال
+      # هنا: بعد التشغيل التجريبي، وقبل الـInno وقبل الـzip.
+      - name: Prune the regenerated pymupdf cache
+        shell: pwsh
+        run: |
+          $pyc = "src/dist/main.dist/pymupdf/__pycache__"
+          if (-not (Test-Path -LiteralPath $pyc)) {
+            Write-Host "no pymupdf cache to prune"
+            exit 0
+          }
+          $freed = (Get-ChildItem -LiteralPath $pyc -File | Measure-Object -Property Length -Sum).Sum
+          $count = (Get-ChildItem -LiteralPath $pyc -File | Measure-Object).Count
+          Remove-Item -LiteralPath $pyc -Recurse -Force
+          Write-Host ("pruned: {0} ({1} files, {2} bytes)" -f $pyc, $count, $freed)
 
       - name: Install Inno Setup
         shell: pwsh
