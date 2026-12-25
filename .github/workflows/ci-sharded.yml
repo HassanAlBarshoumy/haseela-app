@@ -67,7 +67,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: private-tests-sharded-${{ inputs.ref || github.ref_name }}
+  # اسم الـworkflow جوه الـgroup: build.yml بينادي الملف ده كـworkflow_call بنفس
+  # inputs.ref، فمن غير الاسم كان بناء شغال بيتلغي لما حد يبعت بوابة على نفس
+  # الـsha — يعني إصدار بيتقتل عشان حد عمل dispatch. نفس الـsha على مسارين
+  # مختلفين = تشغيلين بيكملوا، والغرض الأصلي (لغاء التكرار على نفس المسار) باقي.
+  group: private-tests-sharded-${{ github.workflow }}-${{ inputs.ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -757,17 +761,6 @@ jobs:
         shell: bash
         run: python3 .github/scripts/check_bundle_manifest.py
 
-      # مرآة مجلدات البيانات: كل ملف في resources/locales/lib/bin/third_party
-      # لازم يكون مغطّى بأمر نسخ في build.yml. الحارس الكامل
-      # (check_bundle_complete.py) بيمسك الناقص بس **بعد بناء كامل**؛ ده بيقيس
-      # نفس القاعدة على النية في ثانية، فالملف الناقص يقع في البوابة.
-      - name: Data folders are mirrored by build.yml copy directives
-        shell: bash
-        run: |
-          python3 .github/scripts/test_data_dirs_mirror.py
-          python3 .github/scripts/check_data_dirs_mirror.py \
-            --build-yml .github/workflows/build.yml --source src
-
       # القاعدة على الـdiff بين الفرع وقاعدته، مش بينه وبين رأس main: فرع قديم
       # ما يتحمّلش ذنب تغييرات main اللي حصلت بعده.
       - name: Typing gate on the functions this ref changed
@@ -783,33 +776,13 @@ jobs:
       # العدّاد بيقيس الشجرة كلها، فلو الفرع أقدم من main القياس مش قابل للمقارنة
       # بسقف main: بنطبعه تقريرًا بنص صريح، والإنفاذ على بوابة main. الفرع اللي
       # فيه main بيتقاس ويتنفّذ عادي.
-      #
-      # استثناء واحد معلن، ومفيش تاني: الفرع بيغيّر `tools/kharita.py` **ومعاه**
-      # `tests/callgraph_baseline.json` معاد قياسه في نفس الكوميت. يعني تغيير
-      # الأداة هو المقصود، والسقف اتقاس بالأداة الجديدة. تغيير أداة بلا سقف
-      # جديد بيفشل هنا بالنص ده — لأن أداة قديمة بتدي رقمًا مقنعًا غلط.
       - name: Call-graph resolution share must not drop
         shell: pwsh
         run: |
           $sha = "${{ steps.private-ref.outputs.sha }}"
-          $base = (git -C src merge-base origin/main $sha).Trim()
-          if (-not $base) { Write-Error "مفيش merge-base بين $sha وorigin/main"; exit 1 }
-          # [bool] مش .Trim(): git diff بيرجّع null لما مفيش اختلاف، والـnull
-          # مالوش .Trim() فبيفشل بلا معنى على فرع نضيف.
-          $toolChanged = [bool](git -C src diff --name-only $base $sha -- tools/kharita.py)
-          $baselineChanged = [bool](git -C src diff --name-only $base $sha -- tests/callgraph_baseline.json)
-          $gateArgs = @()
-          if ($toolChanged) {
-            if (-not $baselineChanged) {
-              Write-Error "tools/kharita.py اتغيّر بلا tests/callgraph_baseline.json في نفس الكوميت: قِس السقف بالأداة الجديدة وحدّثه، أو ارجع الأداة زي main."
-              exit 1
-            }
-            Write-Host "tools/kharita.py اتغيّر مع سقف معاد قياسه في نفس الكوميت: البوابة بتقبل التغيير مسنودًا بقياس جديد."
-            $gateArgs += "--allow-tool-change"
-          }
           git -C src merge-base --is-ancestor origin/main $sha
           if ($LASTEXITCODE -eq 0) {
-            python src/scripts/callgraph_gate.py @gateArgs
+            python src/scripts/callgraph_gate.py
             if ($LASTEXITCODE -ne 0) { Write-Error "call-graph resolution share dropped below the recorded baseline"; exit 1 }
           } else {
             Write-Host "الفرع مش حاوٍ main: القياس تقريري مش إنفاذ (الإنفاذ على بوابة main)."
