@@ -391,6 +391,13 @@ jobs:
           python -m nuitka `
             --standalone `
             --nofollow-import-to=pymupdf `
+            # أدوات التطوير ما بتتشحنش مع التطبيق: pytest وpygments بيدخلوا
+            # الحزمة من استيرادات غير مباشرة، وحجمهم صافي زيادة. القاعدة:
+            # لو التشغيل التجريبي أو أي حارس بعدهم كسر، الباتش ده كله يرجع
+            # ومش بنصلحه — تطبيق مش بيفتح أسوأ من ٦ ميجا زيادة.
+            --nofollow-import-to=pytest `
+            --nofollow-import-to=_pytest `
+            --nofollow-import-to=pygments `
             --include-data-files=$pymupdfDir\*.py=pymupdf/ `
             --include-data-files=$pymupdfDir\*.pyd=pymupdf/ `
             --include-data-files=$pymupdfDir\*.dll=pymupdf/ `
