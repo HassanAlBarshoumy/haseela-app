@@ -757,6 +757,17 @@ jobs:
         shell: bash
         run: python3 .github/scripts/check_bundle_manifest.py
 
+      # مرآة مجلدات البيانات: كل ملف في resources/locales/lib/bin/third_party
+      # لازم يكون مغطّى بأمر نسخ في build.yml. الحارس الكامل
+      # (check_bundle_complete.py) بيمسك الناقص بس **بعد بناء كامل**؛ ده بيقيس
+      # نفس القاعدة على النية في ثانية، فالملف الناقص يقع في البوابة.
+      - name: Data folders are mirrored by build.yml copy directives
+        shell: bash
+        run: |
+          python3 .github/scripts/test_data_dirs_mirror.py
+          python3 .github/scripts/check_data_dirs_mirror.py \
+            --build-yml .github/workflows/build.yml --source src
+
       # القاعدة على الـdiff بين الفرع وقاعدته، مش بينه وبين رأس main: فرع قديم
       # ما يتحمّلش ذنب تغييرات main اللي حصلت بعده.
       - name: Typing gate on the functions this ref changed
