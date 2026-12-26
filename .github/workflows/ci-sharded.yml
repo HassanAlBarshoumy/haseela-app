@@ -374,6 +374,26 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
 
+      # أسماء التستات الفاشلة كـartifact صغير. الـverdict بيطلّع أعداد بس،
+      # فالحارس اللي فشل بيغرق جوه «١١٠ فشل» ومحدش بيشوف اسمه — والحارس اللي
+      # محدش شايف نتيجته أسوأ من مفيش حارس. أسماء node IDs بس (ملف::تست):
+      # مفيش مسارات مطلقة، مفيش traceback، مفيش نص تست.
+      - name: Keep this shard's failing test names
+        if: always()
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP "report.xml"
+          python "$env:GITHUB_WORKSPACE\.github\scripts\failed_names.py" $report "failed-${{ matrix.shard }}.txt"
+
+      - name: Upload failing test names
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: failed-${{ matrix.shard }}
+          path: failed-${{ matrix.shard }}.txt
+          if-no-files-found: warn
+          retention-days: 1
+
       # The suite is not green on main: a handful of files fail on this runner for
       # environment reasons. The release gate therefore compares against the known
       # list instead of demanding success, and fails on any file that is not on it.
