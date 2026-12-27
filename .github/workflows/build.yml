@@ -934,6 +934,26 @@ jobs:
           }
           Write-Host ("smoke-launch-key-ok: " + $sourceLine[0].Trim())
 
+      # كاش الـbytecode: التشغيل التجريبي فوق هو اللي بيولّده — بايثون بيكتب
+      # ``__pycache__`` جنب أي ``.py`` بيستورده، و``pymupdf`` و``third_party``
+      # بيتشحنوا كملفات ``.py`` مش كود مترجم. الحذف هنا بعد كل التشغيلات وقبل
+      # التغليف، فمفيش كاش في المثبّت ولا في الـzip، وبايثون بيعيد توليده في
+      # أول تشغيل عند المستخدم.
+      - name: Prune bytecode caches before packaging
+        shell: pwsh
+        run: |
+          $bundle = "src/dist/main.dist"
+          $before = (Get-ChildItem -LiteralPath $bundle -Recurse -File | Measure-Object -Property Length -Sum).Sum
+          $caches = @(Get-ChildItem -LiteralPath $bundle -Recurse -Directory -Filter "__pycache__")
+          foreach ($cache in $caches) {
+            $size = (Get-ChildItem -LiteralPath $cache.FullName -Recurse -File | Measure-Object -Property Length -Sum).Sum
+            $rel = $cache.FullName.Substring((Resolve-Path -LiteralPath $bundle).Path.Length + 1)
+            Write-Host ("pycache-drop: {0} {1} bytes" -f $rel, $size)
+            Remove-Item -LiteralPath $cache.FullName -Recurse -Force
+          }
+          $after = (Get-ChildItem -LiteralPath $bundle -Recurse -File | Measure-Object -Property Length -Sum).Sum
+          Write-Host ("pycache-total: {0} folders, {1} bytes removed" -f $caches.Count, ($before - $after))
+
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup -y --no-progress
