@@ -667,6 +667,81 @@ jobs:
           }
           Get-ChildItem src/dist/main.dist | Select-Object Name, Length
 
+      # ---------------------------------------------------------------- الحجم
+      # الحزمة ٤١٩ ميجا غير مضغوطة والمثبّت ١٠٦ ميجا. كل اللي بيتشال هنا بيانات
+      # مش كود، وكل بند بيطبع حجمه قبل الحذف عشان التوفير يبقى رقمًا مقيسًا
+      # مش تقديرًا:
+      #   ١) qt6pdf.dll وimageformats/qpdf.dll: مفيش أي ثنائي في الحزمة
+      #      بيستوردهما (فحص جدول الاستيراد لكل .dll/.pyd/.exe)، والتطبيق
+      #      بيقرا PDF بـPyMuPDF.
+      #   ٢) مجلدات tests جوه numpy وcomtypes وwin32com: كود تطوير المكتبات،
+      #      ومفيش استيراد ليه وقت التشغيل.
+      #   ٣) معلومات التنقيح (DWARF) وجدول رموز COFF في DLLs اللي بتيجي من
+      #      wheels الصوت: ويندوز بيحمّل الصورة من جدول المقاطع وبيحل الاستيراد
+      #      من .edata، ومش بيقرا .debug_* ولا جدول الرموز أصلًا. ٢٥ ميجا في
+      #      تلات ملفات، والسكربت بيرفض أي ملف جدول التصدير بتاعه بيتغير.
+      - name: Slim the bundle before the guards run
+        shell: pwsh
+        run: |
+          $bundle = "src/dist/main.dist"
+          function Get-BundleBytes($path) {
+            if (-not (Test-Path -LiteralPath $path)) { return 0 }
+            return (Get-ChildItem -LiteralPath $path -Recurse -File | Measure-Object -Property Length -Sum).Sum
+          }
+          $before = Get-BundleBytes $bundle
+          Write-Host ("slim-before: {0} bytes, {1} files" -f $before, (Get-ChildItem -LiteralPath $bundle -Recurse -File).Count)
+
+          # ١) وحدة PDF بتاعة Qt: مفيش مستورد ليها في الحزمة كلها.
+          foreach ($rel in @("qt6pdf.dll", "PySide6/qt-plugins/imageformats/qpdf.dll")) {
+            $p = Join-Path $bundle $rel
+            if (Test-Path -LiteralPath $p) {
+              $size = (Get-Item -LiteralPath $p).Length
+              Remove-Item -LiteralPath $p -Force
+              Write-Host ("slim-drop: {0} {1} bytes" -f $rel, $size)
+            } else {
+              Write-Host ("slim-skip: {0} not in the bundle" -f $rel)
+            }
+          }
+
+          # ٢) مجلدات تست المكتبات: بتشتغل في تطوير المكتبة بس.
+          foreach ($rel in @(
+            "numpy/_core/tests", "numpy/random/tests", "numpy/f2py/tests",
+            "numpy/lib/tests", "numpy/typing/tests",
+            "comtypes/test", "win32com/test", "win32comext/axscript/test"
+          )) {
+            $p = Join-Path $bundle $rel
+            if (Test-Path -LiteralPath $p) {
+              $size = Get-BundleBytes $p
+              Remove-Item -LiteralPath $p -Recurse -Force
+              Write-Host ("slim-drop: {0}/ {1} bytes" -f $rel, $size)
+            }
+          }
+
+          # ٣) معلومات التنقيح وجدول الرموز. السكربت بيتحقق قبل ما يكتب: نفس
+          #    جدول التصدير، ونفس بايتات كل مقطع اتحفظ، وإلا بيسيب الملف زي ما هو.
+          python .github/scripts/strip_pe_debug.py --dist $bundle --min-bytes 65536
+          if ($LASTEXITCODE -ne 0) { Write-Error "debug-strip step failed"; exit 1 }
+
+          # الدليل إن المكتبات لسه بتحمّل: libvosk هي اللي بتستورد libstdc++
+          # وlibgcc وlibwinpthread، فتحميلها بالترتيب من الحزمة بيثبت إن جدول
+          # التصدير سليم وكل الاستيرادات بتتحل — ده مش استنتاج من الحجم.
+          $probe = Join-Path $env:RUNNER_TEMP "strip_load_probe.py"
+          @(
+            "import ctypes, os",
+            "bundle = os.path.abspath('src/dist/main.dist')",
+            "for name in ('libwinpthread-1.dll', 'libgcc_s_seh-1.dll', 'libstdc++-6.dll'):",
+            "    ctypes.WinDLL(os.path.join(bundle, name))",
+            "lib = ctypes.WinDLL(os.path.join(bundle, 'vosk', 'libvosk.dll'))",
+            "lib.vosk_set_log_level(-1)",
+            "print('stripped-dll-load-ok')"
+          ) -join "`n" | Set-Content -Path $probe -Encoding utf8
+          python $probe
+          if ($LASTEXITCODE -ne 0) { Write-Error "a stripped DLL no longer loads"; exit 1 }
+
+          $after = Get-BundleBytes $bundle
+          Write-Host ("slim-after: {0} bytes, {1} files" -f $after, (Get-ChildItem -LiteralPath $bundle -Recurse -File).Count)
+          Write-Host ("slim-saved: {0} bytes" -f ($before - $after))
+
       # وجود المجلد مش وجود الموديول: مجلد فيه ``LICENSE`` بس بيبقى namespace
       # package في بايثون ٣، فـ``import access_parser`` **بينجح** و``__file__``
       # بيطلع ``None`` — يعني حارس استيراد ساذج بيعدّي حزمة مكسورة. الاستيراد
