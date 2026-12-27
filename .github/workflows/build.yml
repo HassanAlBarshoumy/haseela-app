@@ -168,6 +168,10 @@ jobs:
         run: |
           $tag = ""
           if ($env:GITHUB_REF -like "refs/tags/v*") { $tag = $env:GITHUB_REF_NAME }
+          # الإطلاق بقى dispatch، والوسم في dispatch على فرع هو اسم الفرع (main).
+          # المصدر الصحيح هو مدخلات النشر: بدونها generate-notes بيتخطى الملاحظات
+          # (notes.md ما بيتكتبش) وخطوة النشر بتفشل بعد البناء كله.
+          if (-not $tag) { $tag = "${{ inputs.publish_tag || inputs.build_tag }}".Trim() }
           ./.github/scripts/generate-notes.ps1 `
             -RepoFullName "$env:GITHUB_REPOSITORY" `
             -SourcePath src `
