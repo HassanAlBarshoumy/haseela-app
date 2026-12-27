@@ -196,6 +196,10 @@ def rebuild(image: Image, keep: list[dict]) -> bytes:
         if not section["raw_size"]:
             struct.pack_into("<I", header, new_base + 20, 0)
             continue
+        # A linked image carries no COFF relocations. If one ever did, its
+        # pointer would dangle into the region this rebuild removes.
+        if struct.unpack_from("<H", header, new_base + 32)[0]:
+            struct.pack_into("<IIH", header, new_base + 24, 0, 0, 0)
         offset = _align(cursor, image.file_alignment)
         body.extend(b"\0" * (offset - cursor))
         body.extend(section_bytes(image, section))
@@ -222,6 +226,8 @@ def strip_one(path: pathlib.Path) -> tuple[int, int, str]:
     if not dropped and not image.symbol_count:
         return size, size, "skipped: no debug sections and no symbol table"
     for section in keep:
+        if section["raw_size"] and not section["raw_ptr"]:
+            return size, size, f"skipped: {section['name']} claims raw data at offset 0"
         if section["raw_ptr"] + section["raw_size"] > size:
             return size, size, f"skipped: {section['name']} raw data runs past the file"
     before_exports = export_names(data)
@@ -247,6 +253,10 @@ def strip_one(path: pathlib.Path) -> tuple[int, int, str]:
         got = rebuilt_by_name.get(section["name"])
         if got is None:
             return size, size, f"skipped: {section['name']} did not survive the rebuild"
+        old_vaddr, old_vsize = struct.unpack_from("<II", image.data, section["base"] + 8)
+        new_vaddr, new_vsize = struct.unpack_from("<II", rebuilt.data, got["base"] + 8)
+        if (old_vaddr, old_vsize, section["raw_size"]) != (new_vaddr, new_vsize, got["raw_size"]):
+            return size, size, f"skipped: {section['name']} address or size changed"
         if section_bytes(rebuilt, got) != section_bytes(image, section):
             return size, size, f"skipped: {section['name']} bytes changed"
     path.write_bytes(out)
