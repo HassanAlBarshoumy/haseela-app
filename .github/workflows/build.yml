@@ -934,6 +934,29 @@ jobs:
           }
           Write-Host ("smoke-launch-key-ok: " + $sourceLine[0].Trim())
 
+      # ملفات تطوير المكتبات: رؤوس C ومكتبات الاستيراد اللي بتتشحن مع حزم
+      # numpy وsherpa_onnx وpywin32 لأنها بتتعامل كـpackage data. مفيش كود
+      # وقت التشغيل بيقراها — دي للترجمة والربط بس، والتطبيق مش بيبني إضافات
+      # C على جهاز المستخدم. المستثنى مجلدات البيانات اللي ليها حارس مرآة.
+      - name: Prune development headers and import libraries
+        shell: pwsh
+        run: |
+          $bundle = "src/dist/main.dist"
+          $root = (Resolve-Path -LiteralPath $bundle).Path
+          $skipTop = @("resources", "locales", "lib", "bin", "third_party")
+          $exts = @(".h", ".hpp", ".lib", ".def", ".pdb", ".chm")
+          $dropped = 0
+          $bytes = 0
+          foreach ($f in @(Get-ChildItem -LiteralPath $bundle -Recurse -File)) {
+            if ($exts -notcontains $f.Extension.ToLower()) { continue }
+            $rel = $f.FullName.Substring($root.Length + 1)
+            if ($skipTop -contains $rel.Split('\')[0]) { continue }
+            $bytes += $f.Length
+            $dropped += 1
+            Remove-Item -LiteralPath $f.FullName -Force
+          }
+          Write-Host ("devfiles-drop: {0} files, {1} bytes" -f $dropped, $bytes)
+
       # كاش الـbytecode: التشغيل التجريبي فوق هو اللي بيولّده — بايثون بيكتب
       # ``__pycache__`` جنب أي ``.py`` بيستورده، و``pymupdf`` و``third_party``
       # بيتشحنوا كملفات ``.py`` مش كود مترجم. الحذف هنا بعد كل التشغيلات وقبل
