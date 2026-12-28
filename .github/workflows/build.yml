@@ -165,13 +165,19 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          # الوسم بيوصل كـenv مش محقون جوّه نص PowerShell: وسم فيه علامة تنصيص
+          # أو backtick كان بيكسر السكربت.
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
         run: |
           $tag = ""
           if ($env:GITHUB_REF -like "refs/tags/v*") { $tag = $env:GITHUB_REF_NAME }
           # الإطلاق بقى dispatch، والوسم في dispatch على فرع هو اسم الفرع (main).
-          # المصدر الصحيح هو مدخلات النشر: بدونها generate-notes بيتخطى الملاحظات
+          # المصدر الصحيح هو publish_tag: بدونه generate-notes بيتخطى الملاحظات
           # (notes.md ما بيتكتبش) وخطوة النشر بتفشل بعد البناء كله.
-          if (-not $tag) { $tag = "${{ inputs.publish_tag || inputs.build_tag }}".Trim() }
+          # build_tag مش مصدر للوسم هنا: هو هوية عرض للتطبيق (resources/build_tag.txt)
+          # وبيتحدد في مسار البيتا اليومي من غير نشر — لو اتقرا هنا، الوسم التجريبي
+          # بيدخل حارس الملاحظات ويوقع البيتا بعد البناء كله.
+          if (-not $tag -and $env:PUBLISH_TAG) { $tag = $env:PUBLISH_TAG.Trim() }
           ./.github/scripts/generate-notes.ps1 `
             -RepoFullName "$env:GITHUB_REPOSITORY" `
             -SourcePath src `
@@ -183,7 +189,10 @@ jobs:
             Write-Host "::error::changelog snapshot was not generated"
             exit 1
           }
-          if ($tag -and -not (Test-Path "notes.md")) {
+          # الحارس بيتبع شرط generate-notes نفسه: السكربت بيعتبر «إصدار» بس الوسم
+          # المطابق لـ^vX.Y.Z$ وبيكتب notes.md وقتها بس. أي وسم تجريبي
+          # (v2.4.0-beta.54) بيعدّي زي الأول، والمستقر بس هو اللي بيطالب بملاحظات.
+          if ($tag -match '^v[0-9]+\.[0-9]+\.[0-9]+$' -and -not (Test-Path "notes.md")) {
             Write-Host "::error::release notes were not generated for $tag"
             exit 1
           }
