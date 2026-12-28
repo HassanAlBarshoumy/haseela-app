@@ -1475,8 +1475,8 @@ jobs:
               # خطوة تالية، وإلا بيمسك مجلد التثبيت ويكسر اللي بعدها. على النجاح مفيش
               # تطبيق بيبدأ، فما بنلمسش سيرفر الإشعارات عشان فحص «اتقفل» يفضل حقيقي.
               $leftover = @(Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue)
-            Write-Host "leftover app processes after the failed install: $($leftover.Count) (killed)"
-            if ($leftover.Count -gt 0) { $leftover | Stop-Process -Force -ErrorAction SilentlyContinue }
+              Write-Host "leftover app processes after the failed install: $($leftover.Count) (killed)"
+              if ($leftover.Count -gt 0) { $leftover | Stop-Process -Force -ErrorAction SilentlyContinue }
             }
             if ($proc.ExitCode -eq 0) {
               Write-Error "the installer reported success while a file in the install folder was locked"
@@ -1578,8 +1578,8 @@ jobs:
               # خطوة تالية، وإلا بيمسك مجلد التثبيت ويكسر اللي بعدها. على النجاح مفيش
               # تطبيق بيبدأ، فما بنلمسش سيرفر الإشعارات عشان فحص «اتقفل» يفضل حقيقي.
               $leftover = @(Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue)
-            Write-Host "leftover app processes after the failed install: $($leftover.Count) (killed)"
-            if ($leftover.Count -gt 0) { $leftover | Stop-Process -Force -ErrorAction SilentlyContinue }
+              Write-Host "leftover app processes after the failed install: $($leftover.Count) (killed)"
+              if ($leftover.Count -gt 0) { $leftover | Stop-Process -Force -ErrorAction SilentlyContinue }
             }
             if ($proc.ExitCode -eq 0) {
               Write-Error "the installer reported success while the folder was another process's working directory"
@@ -1673,7 +1673,7 @@ jobs:
           } else {
             Write-Host "no installer.log on the runner"
           }
-          foreach ($f in @(Get-ChildItem -Path $env:TEMP -Filter "haseela-install-*.log" -ErrorAction SilentlyContinue)) {
+          foreach ($f in @(Get-ChildItem -Path $env:TEMP -Filter "haseela-*.log" -ErrorAction SilentlyContinue)) {
             Copy-Item -LiteralPath $f.FullName -Destination ("logs/" + $f.Name) -Force
             Write-Host ("collected " + $f.Name)
           }
