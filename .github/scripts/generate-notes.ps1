@@ -9,7 +9,7 @@
   1. Determines the previous release from the public repository releases
      list (excluding the tag currently being built).
   2. Converts the previous version into the source commit that bumped
-     APP_VERSION via `git log -S "<ver>" -- gui_constants.py` (the private
+     APP_VERSION via `git log -S "<ver>" -- app_constants.py` (the private
      source carries no tags).
   3. Classifies scoped commits into bilingual sections with the markers
      `<!-- lang:ar -->` and `<!-- lang:en -->`, skipping
@@ -243,9 +243,9 @@ if ($isRelease) {
         }
         $prevVer = $prevRel.tagName -replace '^v', ''
 
-        $prevShaLine = git -C $SourcePath log --reverse -S $prevVer --oneline -- gui_constants.py 2>$null | Select-Object -First 1
+        $prevShaLine = git -C $SourcePath log --reverse -S $prevVer --oneline -- app_constants.py 2>$null | Select-Object -First 1
         if (-not $prevShaLine) {
-            Write-ErrorAndExit "No source commit bumps APP_VERSION to $prevVer in gui_constants.py; aborting to avoid a wrong commit range."
+            Write-ErrorAndExit "No source commit bumps APP_VERSION to $prevVer in app_constants.py; aborting to avoid a wrong commit range."
         }
         $prevSha = ($prevShaLine -split ' ')[0]
         $range = "$prevSha..HEAD"
