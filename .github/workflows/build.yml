@@ -1333,11 +1333,13 @@ jobs:
           $toast = Join-Path $app "bin\HaseelaActivate.exe"
           $server = Start-Process -FilePath $toast -PassThru
           Start-Sleep -Seconds 5
+          # لو خرج لوحده، جزء «سيرفر شغّال» بيتخطى بصمت والاختبار بيعدّي من غير
+          # ما يجرّب الحالة. الفشل هنا مقصود: الحالة لازم تتجرّب فعلًا.
           if ($server.HasExited) {
-            Write-Host "the notification server exited on its own; the open-file case is covered by the next step"
-          } else {
-            Write-Host "the notification server is running (pid $($server.Id))"
+            Write-Error "the notification server exited on its own, so the running-server case was not exercised"
+            exit 1
           }
+          Write-Host "the notification server is running (pid $($server.Id))"
           $installer = (Resolve-Path "art/haseela-setup.exe").Path
           # نفس اللي التطبيق بيعمله: المثبّت بيتشغّل ومجلد عمله هو مجلد التثبيت.
           # قبل الإصلاح ده كان بيخلّي RenameFile تفشل بكود 5.
