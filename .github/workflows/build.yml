@@ -1702,8 +1702,11 @@ jobs:
           # -Wait كان بيستنى شجرة العمليات: المثبّت بيفتح التطبيق تاني بعد تثبيت فاشل
           # (RelaunchAppAfterFailure)، فالسطر اللي بعده ما كانش بيوصل أبدًا والوظيفة كانت
           # تتقطع بالـtimeout بدل ما تفشل وتقول السبب.
+          # المثبّت بمجلد عمل مؤقت، والعامل المزيّف هو اللي ماسك المجلد **بس** — زي
+          # خطوتي «مجلد العمل» و«الرفض الآمن». لو شغّلناه بمجلد التثبيت، الـloader
+          # بيمسك المجلد كمان والنقل بيفشل بـ32 قبل ما فحص إغلاق العامل يتجرّب أصلًا.
           $logPath = Join-Path $env:TEMP "haseela-install-wait-worker.log"
-          $proc = Start-Process -FilePath $installer -PassThru -WorkingDirectory $app -ArgumentList @(
+          $proc = Start-Process -FilePath $installer -PassThru -WorkingDirectory $env:TEMP -ArgumentList @(
             "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$logPath"
           )
           if (-not $proc.WaitForExit(180000)) {
