@@ -1630,8 +1630,11 @@ jobs:
             # -Wait كان بيستنى شجرة العمليات: المثبّت بيفتح التطبيق تاني بعد تثبيت فاشل
             # (RelaunchAppAfterFailure)، فالسطر اللي بعده ما كانش بيوصل أبدًا والوظيفة كانت
             # تتقطع بالـtimeout بدل ما تفشل وتقول السبب.
+            # المثبّت نفسه بمجلد عمل مؤقت، فاللي ماسك المجلد هو العملية النايمة **بس**
+            # (كود ٥: ملف/مجلد مستخدم). لو شغّلناه بمجلد التثبيت، الـloader بيبقى ماسك
+            # المجلد كمان والكود يبقى ٣٢ — وده اللي خطوة «الرفض الآمن» بتقيسه لوحدها.
             $logPath = Join-Path $env:TEMP "haseela-install-working-directory.log"
-            $proc = Start-Process -FilePath $installer -PassThru -WorkingDirectory $app -ArgumentList @(
+            $proc = Start-Process -FilePath $installer -PassThru -WorkingDirectory $env:TEMP -ArgumentList @(
               "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$logPath"
             )
             if (-not $proc.WaitForExit(180000)) {
