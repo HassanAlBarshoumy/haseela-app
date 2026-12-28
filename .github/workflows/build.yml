@@ -1475,8 +1475,13 @@ jobs:
         shell: pwsh
         run: |
           $app = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
+          # العامل المزيّف نسخة أمينة من الحقيقي: سكربت wait.ps1 في مجلد اسمه
+          # زي مجلد العامل، وبيتشغّل بـ-File، فسطر أوامره فيه المسار المطابق.
+          $dir = Join-Path $env:TEMP "haseela-install-wait-probe"
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          Set-Content -LiteralPath (Join-Path $dir "wait.ps1") -Value "Start-Sleep -Seconds 180" -Encoding UTF8
           $worker = Start-Process -FilePath "powershell.exe" -PassThru -WorkingDirectory $app -ArgumentList @(
-            "-NoProfile", "-Command", "Start-Sleep -Seconds 180 # haseela-install-wait-probe"
+            "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $dir "wait.ps1")
           )
           Start-Sleep -Seconds 2
           $worker.Refresh()
