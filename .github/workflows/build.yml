@@ -1615,7 +1615,7 @@ jobs:
           if (Test-Path ($app + ".rollback")) { Write-Error "rollback folder left behind"; exit 1 }
           Write-Host "the upgrade went through after the file was released"
 
-      - name: A folder that is another process's working directory is named in the log
+      - name: A folder that is another process's working directory is refused with a sharing violation
         shell: pwsh
         run: |
           $app = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
@@ -1631,8 +1631,9 @@ jobs:
             # (RelaunchAppAfterFailure)، فالسطر اللي بعده ما كانش بيوصل أبدًا والوظيفة كانت
             # تتقطع بالـtimeout بدل ما تفشل وتقول السبب.
             # المثبّت نفسه بمجلد عمل مؤقت، فاللي ماسك المجلد هو العملية النايمة **بس**
-            # (كود ٥: ملف/مجلد مستخدم). لو شغّلناه بمجلد التثبيت، الـloader بيبقى ماسك
-            # المجلد كمان والكود يبقى ٣٢ — وده اللي خطوة «الرفض الآمن» بتقيسه لوحدها.
+            # مش الـloader. الحالتين بترجّعوا 32 (ERROR_SHARING_VIOLATION)، والفرق
+            # بين الخطوتين هو **مين** ماسك المجلد مش كود الخطأ: هنا عملية مجلد عملها
+            # المجلد، وفي «الرفض الآمن» الـloader اللي ورث مجلد التثبيت.
             $logPath = Join-Path $env:TEMP "haseela-install-working-directory.log"
             $proc = Start-Process -FilePath $installer -PassThru -WorkingDirectory $env:TEMP -ArgumentList @(
               "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$logPath"
@@ -1659,8 +1660,12 @@ jobs:
             if (-not (Test-Path $ilog)) { Write-Error "no installer.log was written"; exit 1 }
             $text = Get-Content -LiteralPath $ilog -Raw
             Get-Content -LiteralPath $ilog -Tail 20 | Write-Host
-            if ($text -notmatch 'win32 error 5') {
-              Write-Error "the log does not carry the win32 error code"
+            # الكود المقيس في تشغيل 52304052358 هو **32** (ERROR_SHARING_VIOLATION) مش 5:
+            # لما مجلد التثبيت يبقى مجلد عمل عملية تانية (وهنا العملية النايمة)، إعادة
+            # التسمية بترجع 32. الـ5 كانت بتظهر في الحالة القديمة اللي مجلد عمل المثبّت
+            # نفسه هو المجلد — ودي بقت خطوة «الرفض الآمن» لوحدها، والمنتج ما بقاش بيعملها.
+            if ($text -notmatch 'win32 error 32') {
+              Write-Error "the log does not carry win32 error 32"
               exit 1
             }
             if ($text -notmatch 'working directory is') {
