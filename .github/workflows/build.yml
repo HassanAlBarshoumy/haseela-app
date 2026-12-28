@@ -1431,3 +1431,71 @@ jobs:
           }
           if (Test-Path ($app + ".rollback")) { Write-Error "rollback folder left behind"; exit 1 }
           Write-Host "the upgrade went through after the file was released"
+
+      - name: A folder that is another process's working directory is named in the log
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
+          $ilog = Join-Path $env:LOCALAPPDATA "Haseela\logs\installer.log"
+          if (Test-Path $ilog) { Remove-Item -LiteralPath $ilog -Force }
+          $sleeper = Start-Process -FilePath "powershell.exe" -PassThru -WorkingDirectory $app -ArgumentList @(
+            "-NoProfile", "-Command", "Start-Sleep -Seconds 180"
+          )
+          Start-Sleep -Seconds 2
+          try {
+            $installer = (Resolve-Path "art/haseela-setup.exe").Path
+            $proc = Start-Process -FilePath $installer -Wait -PassThru -WorkingDirectory $app -ArgumentList @(
+              "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"
+            )
+            if ($proc.ExitCode -eq 0) {
+              Write-Error "the installer reported success while the folder was another process's working directory"
+              exit 1
+            }
+            if (-not (Test-Path $ilog)) { Write-Error "no installer.log was written"; exit 1 }
+            $text = Get-Content -LiteralPath $ilog -Raw
+            Get-Content -LiteralPath $ilog -Tail 20 | Write-Host
+            if ($text -notmatch 'win32 error 5') {
+              Write-Error "the log does not carry the win32 error code"
+              exit 1
+            }
+            if ($text -notmatch 'working directory is') {
+              Write-Error "the log does not print the working directory"
+              exit 1
+            }
+            Write-Host "the failure names the cause"
+          } finally {
+            if ($sleeper -and -not $sleeper.HasExited) { Stop-Process -Id $sleeper.Id -Force -ErrorAction SilentlyContinue }
+          }
+          if (-not (Test-Path (Join-Path $app "haseela.exe"))) {
+            Write-Error "the refused install damaged the existing install"
+            exit 1
+          }
+
+      - name: The installer closes our own wait worker so the upgrade goes through
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
+          $worker = Start-Process -FilePath "powershell.exe" -PassThru -WorkingDirectory $app -ArgumentList @(
+            "-NoProfile", "-Command", "$null = 'haseela-install-wait-probe'; Start-Sleep -Seconds 180"
+          )
+          Start-Sleep -Seconds 2
+          $worker.Refresh()
+          if ($worker.HasExited) { Write-Error "the fake wait worker did not start"; exit 1 }
+          $installer = (Resolve-Path "art/haseela-setup.exe").Path
+          $proc = Start-Process -FilePath $installer -Wait -PassThru -WorkingDirectory $app -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"
+          )
+          if ($proc.ExitCode -ne 0) {
+            $ilog = Join-Path $env:LOCALAPPDATA "Haseela\logs\installer.log"
+            if (Test-Path $ilog) { Get-Content -LiteralPath $ilog -Tail 40 | Write-Host }
+            Write-Error "the upgrade failed while our wait worker was running ($($proc.ExitCode))"
+            exit 1
+          }
+          $worker.Refresh()
+          if (-not $worker.HasExited) {
+            Stop-Process -Id $worker.Id -Force -ErrorAction SilentlyContinue
+            Write-Error "the installer did not close our wait worker"
+            exit 1
+          }
+          if (Test-Path ($app + ".rollback")) { Write-Error "rollback folder left behind"; exit 1 }
+          Write-Host "the installer closed our wait worker and the upgrade went through"
