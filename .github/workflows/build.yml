@@ -1186,13 +1186,12 @@ jobs:
         shell: pwsh
         run: |
           $installer = (Resolve-Path "art/haseela-setup.exe").Path
-          $log = Join-Path (Get-Location) "install.log"
           # -Wait كان بيستنى شجرة العمليات: المثبّت بيفتح التطبيق تاني بعد تثبيت فاشل
           # (RelaunchAppAfterFailure)، فالسطر اللي بعده ما كانش بيوصل أبدًا والوظيفة كانت
           # تتقطع بالـtimeout بدل ما تفشل وتقول السبب.
           $logPath = Join-Path $env:TEMP "haseela-install-install.log"
           $proc = Start-Process -FilePath $installer -PassThru -ArgumentList @(
-            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$log"
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$logPath"
           )
           if (-not $proc.WaitForExit(180000)) {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
@@ -1205,9 +1204,11 @@ jobs:
             # التطبيق اللي المثبّت فتحه تاني بعد تثبيت فاشل بيفضل شغّال؛ نقفله قبل أي
             # خطوة تالية، وإلا بيمسك مجلد التثبيت ويكسر اللي بعدها. على النجاح مفيش
             # تطبيق بيبدأ، فما بنلمسش سيرفر الإشعارات عشان فحص «اتقفل» يفضل حقيقي.
-            Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            $leftover = @(Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue)
+            Write-Host "leftover app processes after the failed install: $($leftover.Count) (killed)"
+            if ($leftover.Count -gt 0) { $leftover | Stop-Process -Force -ErrorAction SilentlyContinue }
           }
-          if (Test-Path $log) { Get-Content $log | Write-Host }
+          if (Test-Path $logPath) { Get-Content $logPath | Write-Host }
           if ($proc.ExitCode -ne 0) { Write-Error "installer exit code $($proc.ExitCode)"; exit 1 }
 
       - name: Check files, uninstall key, shortcut, and the activator
@@ -1306,7 +1307,17 @@ jobs:
         run: |
           $app = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
           $unins = Join-Path $app "unins000.exe"
-          $proc = Start-Process -FilePath $unins -Wait -PassThru -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
+          # نفس خطر المثبّت: -Wait بيستنى شجرة العمليات، فمزيل بيسيب عملية ابن
+          # كان هيعلّق الوظيفة بدل ما يفشل.
+          $uninsLog = Join-Path $env:TEMP "haseela-uninstall.log"
+          $proc = Start-Process -FilePath $unins -PassThru -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$uninsLog")
+          if (-not $proc.WaitForExit(180000)) {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            Write-Error "the uninstaller did not exit within 180 seconds"
+            exit 1
+          }
+          $proc.Refresh()
+          Write-Host "uninstaller exit code: $($proc.ExitCode)"
           if ($proc.ExitCode -ne 0) { Write-Error "uninstaller exit code $($proc.ExitCode)"; exit 1 }
           Start-Sleep -Seconds 3
           if (Test-Path (Join-Path $app "haseela.exe")) { Write-Error "app files left behind"; exit 1 }
@@ -1367,7 +1378,9 @@ jobs:
             # التطبيق اللي المثبّت فتحه تاني بعد تثبيت فاشل بيفضل شغّال؛ نقفله قبل أي
             # خطوة تالية، وإلا بيمسك مجلد التثبيت ويكسر اللي بعدها. على النجاح مفيش
             # تطبيق بيبدأ، فما بنلمسش سيرفر الإشعارات عشان فحص «اتقفل» يفضل حقيقي.
-            Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            $leftover = @(Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue)
+            Write-Host "leftover app processes after the failed install: $($leftover.Count) (killed)"
+            if ($leftover.Count -gt 0) { $leftover | Stop-Process -Force -ErrorAction SilentlyContinue }
           }
           if ($proc.ExitCode -ne 0) { Write-Error "install A failed with $($proc.ExitCode)"; exit 1 }
           if (-not (Test-Path (Join-Path $app "haseela.exe"))) { Write-Error "A: haseela.exe missing"; exit 1 }
@@ -1408,7 +1421,9 @@ jobs:
             # التطبيق اللي المثبّت فتحه تاني بعد تثبيت فاشل بيفضل شغّال؛ نقفله قبل أي
             # خطوة تالية، وإلا بيمسك مجلد التثبيت ويكسر اللي بعدها. على النجاح مفيش
             # تطبيق بيبدأ، فما بنلمسش سيرفر الإشعارات عشان فحص «اتقفل» يفضل حقيقي.
-            Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            $leftover = @(Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue)
+            Write-Host "leftover app processes after the failed install: $($leftover.Count) (killed)"
+            if ($leftover.Count -gt 0) { $leftover | Stop-Process -Force -ErrorAction SilentlyContinue }
           }
           if ($proc.ExitCode -ne 0) {
             $ilog = Join-Path $env:LOCALAPPDATA "Haseela\logs\installer.log"
@@ -1459,7 +1474,9 @@ jobs:
               # التطبيق اللي المثبّت فتحه تاني بعد تثبيت فاشل بيفضل شغّال؛ نقفله قبل أي
               # خطوة تالية، وإلا بيمسك مجلد التثبيت ويكسر اللي بعدها. على النجاح مفيش
               # تطبيق بيبدأ، فما بنلمسش سيرفر الإشعارات عشان فحص «اتقفل» يفضل حقيقي.
-              Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+              $leftover = @(Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue)
+            Write-Host "leftover app processes after the failed install: $($leftover.Count) (killed)"
+            if ($leftover.Count -gt 0) { $leftover | Stop-Process -Force -ErrorAction SilentlyContinue }
             }
             if ($proc.ExitCode -eq 0) {
               Write-Error "the installer reported success while a file in the install folder was locked"
@@ -1514,7 +1531,9 @@ jobs:
             # التطبيق اللي المثبّت فتحه تاني بعد تثبيت فاشل بيفضل شغّال؛ نقفله قبل أي
             # خطوة تالية، وإلا بيمسك مجلد التثبيت ويكسر اللي بعدها. على النجاح مفيش
             # تطبيق بيبدأ، فما بنلمسش سيرفر الإشعارات عشان فحص «اتقفل» يفضل حقيقي.
-            Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            $leftover = @(Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue)
+            Write-Host "leftover app processes after the failed install: $($leftover.Count) (killed)"
+            if ($leftover.Count -gt 0) { $leftover | Stop-Process -Force -ErrorAction SilentlyContinue }
           }
           if ($proc.ExitCode -ne 0) {
             $ilog = Join-Path $env:LOCALAPPDATA "Haseela\logs\installer.log"
@@ -1558,7 +1577,9 @@ jobs:
               # التطبيق اللي المثبّت فتحه تاني بعد تثبيت فاشل بيفضل شغّال؛ نقفله قبل أي
               # خطوة تالية، وإلا بيمسك مجلد التثبيت ويكسر اللي بعدها. على النجاح مفيش
               # تطبيق بيبدأ، فما بنلمسش سيرفر الإشعارات عشان فحص «اتقفل» يفضل حقيقي.
-              Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+              $leftover = @(Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue)
+            Write-Host "leftover app processes after the failed install: $($leftover.Count) (killed)"
+            if ($leftover.Count -gt 0) { $leftover | Stop-Process -Force -ErrorAction SilentlyContinue }
             }
             if ($proc.ExitCode -eq 0) {
               Write-Error "the installer reported success while the folder was another process's working directory"
@@ -1618,7 +1639,9 @@ jobs:
             # التطبيق اللي المثبّت فتحه تاني بعد تثبيت فاشل بيفضل شغّال؛ نقفله قبل أي
             # خطوة تالية، وإلا بيمسك مجلد التثبيت ويكسر اللي بعدها. على النجاح مفيش
             # تطبيق بيبدأ، فما بنلمسش سيرفر الإشعارات عشان فحص «اتقفل» يفضل حقيقي.
-            Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            $leftover = @(Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue)
+            Write-Host "leftover app processes after the failed install: $($leftover.Count) (killed)"
+            if ($leftover.Count -gt 0) { $leftover | Stop-Process -Force -ErrorAction SilentlyContinue }
           }
           if ($proc.ExitCode -ne 0) {
             $ilog = Join-Path $env:LOCALAPPDATA "Haseela\logs\installer.log"
