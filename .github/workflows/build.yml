@@ -1187,9 +1187,26 @@ jobs:
         run: |
           $installer = (Resolve-Path "art/haseela-setup.exe").Path
           $log = Join-Path (Get-Location) "install.log"
-          $proc = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
+          # -Wait كان بيستنى شجرة العمليات: المثبّت بيفتح التطبيق تاني بعد تثبيت فاشل
+          # (RelaunchAppAfterFailure)، فالسطر اللي بعده ما كانش بيوصل أبدًا والوظيفة كانت
+          # تتقطع بالـtimeout بدل ما تفشل وتقول السبب.
+          $logPath = Join-Path $env:TEMP "haseela-install-install.log"
+          $proc = Start-Process -FilePath $installer -PassThru -ArgumentList @(
             "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$log"
           )
+          if (-not $proc.WaitForExit(180000)) {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            Write-Error "the installer did not exit within 180 seconds"
+            exit 1
+          }
+          $proc.Refresh()
+          Write-Host "installer exit code (install): $($proc.ExitCode)"
+          if ($proc.ExitCode -ne 0) {
+            # التطبيق اللي المثبّت فتحه تاني بعد تثبيت فاشل بيفضل شغّال؛ نقفله قبل أي
+            # خطوة تالية، وإلا بيمسك مجلد التثبيت ويكسر اللي بعدها. على النجاح مفيش
+            # تطبيق بيبدأ، فما بنلمسش سيرفر الإشعارات عشان فحص «اتقفل» يفضل حقيقي.
+            Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
           if (Test-Path $log) { Get-Content $log | Write-Host }
           if ($proc.ExitCode -ne 0) { Write-Error "installer exit code $($proc.ExitCode)"; exit 1 }
 
@@ -1332,9 +1349,26 @@ jobs:
           $installer = (Resolve-Path "art/haseela-setup.exe").Path
           $app = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
           if (Test-Path $app) { Remove-Item -Path $app -Recurse -Force -ErrorAction SilentlyContinue }
-          $proc = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
-            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"
+          # -Wait كان بيستنى شجرة العمليات: المثبّت بيفتح التطبيق تاني بعد تثبيت فاشل
+          # (RelaunchAppAfterFailure)، فالسطر اللي بعده ما كانش بيوصل أبدًا والوظيفة كانت
+          # تتقطع بالـtimeout بدل ما تفشل وتقول السبب.
+          $logPath = Join-Path $env:TEMP "haseela-install-install-a.log"
+          $proc = Start-Process -FilePath $installer -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$logPath"
           )
+          if (-not $proc.WaitForExit(180000)) {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            Write-Error "the installer did not exit within 180 seconds"
+            exit 1
+          }
+          $proc.Refresh()
+          Write-Host "installer exit code (install A): $($proc.ExitCode)"
+          if ($proc.ExitCode -ne 0) {
+            # التطبيق اللي المثبّت فتحه تاني بعد تثبيت فاشل بيفضل شغّال؛ نقفله قبل أي
+            # خطوة تالية، وإلا بيمسك مجلد التثبيت ويكسر اللي بعدها. على النجاح مفيش
+            # تطبيق بيبدأ، فما بنلمسش سيرفر الإشعارات عشان فحص «اتقفل» يفضل حقيقي.
+            Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
           if ($proc.ExitCode -ne 0) { Write-Error "install A failed with $($proc.ExitCode)"; exit 1 }
           if (-not (Test-Path (Join-Path $app "haseela.exe"))) { Write-Error "A: haseela.exe missing"; exit 1 }
           Write-Host "A installed"
@@ -1356,10 +1390,26 @@ jobs:
           $installer = (Resolve-Path "art/haseela-setup.exe").Path
           # نفس اللي التطبيق بيعمله: المثبّت بيتشغّل ومجلد عمله هو مجلد التثبيت.
           # قبل الإصلاح ده كان بيخلّي RenameFile تفشل بكود 5.
-          $proc = Start-Process -FilePath $installer -Wait -PassThru -WorkingDirectory $app -ArgumentList @(
-            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"
+          # -Wait كان بيستنى شجرة العمليات: المثبّت بيفتح التطبيق تاني بعد تثبيت فاشل
+          # (RelaunchAppAfterFailure)، فالسطر اللي بعده ما كانش بيوصل أبدًا والوظيفة كانت
+          # تتقطع بالـtimeout بدل ما تفشل وتقول السبب.
+          $logPath = Join-Path $env:TEMP "haseela-install-install-b-over-a.log"
+          $proc = Start-Process -FilePath $installer -PassThru -WorkingDirectory $app -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$logPath"
           )
-          Write-Host "install B exit code: $($proc.ExitCode)"
+          if (-not $proc.WaitForExit(180000)) {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            Write-Error "the installer did not exit within 180 seconds"
+            exit 1
+          }
+          $proc.Refresh()
+          Write-Host "installer exit code (install B over A): $($proc.ExitCode)"
+          if ($proc.ExitCode -ne 0) {
+            # التطبيق اللي المثبّت فتحه تاني بعد تثبيت فاشل بيفضل شغّال؛ نقفله قبل أي
+            # خطوة تالية، وإلا بيمسك مجلد التثبيت ويكسر اللي بعدها. على النجاح مفيش
+            # تطبيق بيبدأ، فما بنلمسش سيرفر الإشعارات عشان فحص «اتقفل» يفضل حقيقي.
+            Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
           if ($proc.ExitCode -ne 0) {
             $ilog = Join-Path $env:LOCALAPPDATA "Haseela\logs\installer.log"
             if (Test-Path $ilog) { Get-Content -LiteralPath $ilog -Tail 40 | Write-Host }
@@ -1391,10 +1441,26 @@ jobs:
           $handle = [System.IO.File]::Open($target, 'Open', 'Read', 'None')
           try {
             $installer = (Resolve-Path "art/haseela-setup.exe").Path
-            $proc = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
-              "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"
+            # -Wait كان بيستنى شجرة العمليات: المثبّت بيفتح التطبيق تاني بعد تثبيت فاشل
+            # (RelaunchAppAfterFailure)، فالسطر اللي بعده ما كانش بيوصل أبدًا والوظيفة كانت
+            # تتقطع بالـtimeout بدل ما تفشل وتقول السبب.
+            $logPath = Join-Path $env:TEMP "haseela-install-locked-file.log"
+            $proc = Start-Process -FilePath $installer -PassThru -ArgumentList @(
+              "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$logPath"
             )
-            Write-Host "locked install exit code: $($proc.ExitCode)"
+            if (-not $proc.WaitForExit(180000)) {
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+              Write-Error "the installer did not exit within 180 seconds"
+              exit 1
+            }
+            $proc.Refresh()
+            Write-Host "installer exit code (locked file): $($proc.ExitCode)"
+            if ($proc.ExitCode -ne 0) {
+              # التطبيق اللي المثبّت فتحه تاني بعد تثبيت فاشل بيفضل شغّال؛ نقفله قبل أي
+              # خطوة تالية، وإلا بيمسك مجلد التثبيت ويكسر اللي بعدها. على النجاح مفيش
+              # تطبيق بيبدأ، فما بنلمسش سيرفر الإشعارات عشان فحص «اتقفل» يفضل حقيقي.
+              Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            }
             if ($proc.ExitCode -eq 0) {
               Write-Error "the installer reported success while a file in the install folder was locked"
               exit 1
@@ -1430,9 +1496,26 @@ jobs:
         run: |
           $app = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
           $installer = (Resolve-Path "art/haseela-setup.exe").Path
-          $proc = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
-            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"
+          # -Wait كان بيستنى شجرة العمليات: المثبّت بيفتح التطبيق تاني بعد تثبيت فاشل
+          # (RelaunchAppAfterFailure)، فالسطر اللي بعده ما كانش بيوصل أبدًا والوظيفة كانت
+          # تتقطع بالـtimeout بدل ما تفشل وتقول السبب.
+          $logPath = Join-Path $env:TEMP "haseela-install-retry-after-release.log"
+          $proc = Start-Process -FilePath $installer -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$logPath"
           )
+          if (-not $proc.WaitForExit(180000)) {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            Write-Error "the installer did not exit within 180 seconds"
+            exit 1
+          }
+          $proc.Refresh()
+          Write-Host "installer exit code (retry after release): $($proc.ExitCode)"
+          if ($proc.ExitCode -ne 0) {
+            # التطبيق اللي المثبّت فتحه تاني بعد تثبيت فاشل بيفضل شغّال؛ نقفله قبل أي
+            # خطوة تالية، وإلا بيمسك مجلد التثبيت ويكسر اللي بعدها. على النجاح مفيش
+            # تطبيق بيبدأ، فما بنلمسش سيرفر الإشعارات عشان فحص «اتقفل» يفضل حقيقي.
+            Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
           if ($proc.ExitCode -ne 0) {
             $ilog = Join-Path $env:LOCALAPPDATA "Haseela\logs\installer.log"
             if (Test-Path $ilog) { Get-Content -LiteralPath $ilog -Tail 40 | Write-Host }
@@ -1457,9 +1540,26 @@ jobs:
           Start-Sleep -Seconds 2
           try {
             $installer = (Resolve-Path "art/haseela-setup.exe").Path
-            $proc = Start-Process -FilePath $installer -Wait -PassThru -WorkingDirectory $app -ArgumentList @(
-              "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"
+            # -Wait كان بيستنى شجرة العمليات: المثبّت بيفتح التطبيق تاني بعد تثبيت فاشل
+            # (RelaunchAppAfterFailure)، فالسطر اللي بعده ما كانش بيوصل أبدًا والوظيفة كانت
+            # تتقطع بالـtimeout بدل ما تفشل وتقول السبب.
+            $logPath = Join-Path $env:TEMP "haseela-install-working-directory.log"
+            $proc = Start-Process -FilePath $installer -PassThru -WorkingDirectory $app -ArgumentList @(
+              "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$logPath"
             )
+            if (-not $proc.WaitForExit(180000)) {
+              Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+              Write-Error "the installer did not exit within 180 seconds"
+              exit 1
+            }
+            $proc.Refresh()
+            Write-Host "installer exit code (working directory): $($proc.ExitCode)"
+            if ($proc.ExitCode -ne 0) {
+              # التطبيق اللي المثبّت فتحه تاني بعد تثبيت فاشل بيفضل شغّال؛ نقفله قبل أي
+              # خطوة تالية، وإلا بيمسك مجلد التثبيت ويكسر اللي بعدها. على النجاح مفيش
+              # تطبيق بيبدأ، فما بنلمسش سيرفر الإشعارات عشان فحص «اتقفل» يفضل حقيقي.
+              Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            }
             if ($proc.ExitCode -eq 0) {
               Write-Error "the installer reported success while the folder was another process's working directory"
               exit 1
@@ -1500,9 +1600,26 @@ jobs:
           $worker.Refresh()
           if ($worker.HasExited) { Write-Error "the fake wait worker did not start"; exit 1 }
           $installer = (Resolve-Path "art/haseela-setup.exe").Path
-          $proc = Start-Process -FilePath $installer -Wait -PassThru -WorkingDirectory $app -ArgumentList @(
-            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"
+          # -Wait كان بيستنى شجرة العمليات: المثبّت بيفتح التطبيق تاني بعد تثبيت فاشل
+          # (RelaunchAppAfterFailure)، فالسطر اللي بعده ما كانش بيوصل أبدًا والوظيفة كانت
+          # تتقطع بالـtimeout بدل ما تفشل وتقول السبب.
+          $logPath = Join-Path $env:TEMP "haseela-install-wait-worker.log"
+          $proc = Start-Process -FilePath $installer -PassThru -WorkingDirectory $app -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$logPath"
           )
+          if (-not $proc.WaitForExit(180000)) {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            Write-Error "the installer did not exit within 180 seconds"
+            exit 1
+          }
+          $proc.Refresh()
+          Write-Host "installer exit code (wait worker): $($proc.ExitCode)"
+          if ($proc.ExitCode -ne 0) {
+            # التطبيق اللي المثبّت فتحه تاني بعد تثبيت فاشل بيفضل شغّال؛ نقفله قبل أي
+            # خطوة تالية، وإلا بيمسك مجلد التثبيت ويكسر اللي بعدها. على النجاح مفيش
+            # تطبيق بيبدأ، فما بنلمسش سيرفر الإشعارات عشان فحص «اتقفل» يفضل حقيقي.
+            Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
           if ($proc.ExitCode -ne 0) {
             $ilog = Join-Path $env:LOCALAPPDATA "Haseela\logs\installer.log"
             if (Test-Path $ilog) { Get-Content -LiteralPath $ilog -Tail 40 | Write-Host }
@@ -1517,3 +1634,31 @@ jobs:
           }
           if (Test-Path ($app + ".rollback")) { Write-Error "rollback folder left behind"; exit 1 }
           Write-Host "the installer closed our wait worker and the upgrade went through"
+
+      # اللوج كان بيضيع: الـworkflow بيطبع آخر ٤٠ سطر من installer.log جوه فرع
+      # الفشل بس، فلو الخطوة علّقت (زي 52265997334) مفيش أي أثر للسبب. الخطوتين
+      # دول بيجمعوا لوج المثبّت ولوج كل نداء ويرفعوهم دايمًا.
+      - name: Collect the installer logs
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path logs | Out-Null
+          $ilog = Join-Path $env:LOCALAPPDATA "Haseela\logs\installer.log"
+          if (Test-Path -LiteralPath $ilog) {
+            Copy-Item -LiteralPath $ilog -Destination "logs/installer.log" -Force
+            Write-Host "installer.log collected"
+          } else {
+            Write-Host "no installer.log on the runner"
+          }
+          foreach ($f in @(Get-ChildItem -Path $env:TEMP -Filter "haseela-install-*.log" -ErrorAction SilentlyContinue)) {
+            Copy-Item -LiteralPath $f.FullName -Destination ("logs/" + $f.Name) -Force
+            Write-Host ("collected " + $f.Name)
+          }
+
+      - name: Upload the installer logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-test-installer-logs
+          path: logs
+          if-no-files-found: warn
