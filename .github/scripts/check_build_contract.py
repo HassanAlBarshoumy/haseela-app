@@ -50,6 +50,18 @@ REQUIRED: tuple[tuple[str, str], ...] = (
         "الحارس النهائي على الناتج المبني (بيمسك أي ملف الكود بيقراه ومش في الحزمة)",
         "check_bundle_complete.py",
     ),
+    (
+        "قالب الترجمة بيتولّد أوتوماتيك في البناء",
+        "python scripts/update_translation_template.py",
+    ),
+    (
+        "البناء بيفشل لو نص لسه ناقص بعد التوليد",
+        "missing from locales/haseela.pot after automatic extraction",
+    ),
+    (
+        "فحص الترجمة بعد التوليد بيقيس الشجرة نفسها",
+        "python scripts/translation_report.py --json",
+    ),
     ("مسار النشر موجود", "publish_tag"),
     ("صلاحية الكتابة للنشر", "contents: write"),
     ("الفحص بيتنادى كـjob مطلوب قبل البناء", "uses: ./.github/workflows/ci-sharded.yml"),

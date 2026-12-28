@@ -246,6 +246,34 @@ jobs:
           python -m pip install -r src/requirements.txt
           python -m pip install --upgrade nuitka
 
+      # قالب الترجمة locales/haseela.pot يتولّد أوتوماتيك في البناء: كل نص جديد
+      # بـ_() بيتضاف للقالب في شجرة البناء قبل Nuitka، فالحزمة ما بتشحنش قالبًا
+      # بايت على حالته القديمة. الإضافة بس: scripts/update_translation_template.py
+      # ما بيمسحش نصًا موجودًا، فالنصوص اللي الماسح مش شايفها بتفضل في القالب.
+      # بعده فحص مباشر: أعداد بس في السجل، وصفر ناقص وإلا البناء بيفشل، فأي ماسح
+      # بايظ أو قالب مقفول بيبان هنا بدل ما يوصل للسوق.
+      # الأعداد بس اللي تتطبع: النصوص نفسها عربية من كود المستودع الخاص، وسجل
+      # المستودع العام ما بيطبعش كودًا.
+      # الحارس اللي بيمنع النص الجديد من غير تسجيل: tests/test_translation_coverage.py.
+      - name: Refresh the translation template
+        shell: pwsh
+        working-directory: src
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $before = python scripts/translation_report.py --json | ConvertFrom-Json
+          python scripts/update_translation_template.py
+          if ($LASTEXITCODE -ne 0) { Write-Error "the translation template extractor failed"; exit 1 }
+          $after = python scripts/translation_report.py --json | ConvertFrom-Json
+          Write-Host ("translation template: {0} live strings, {1} were stale, {2} missing after extraction" -f $after.total, $before.missing, $after.missing)
+          if ($before.missing -gt 0) {
+            Write-Warning "the committed template was stale by $($before.missing) strings - the coverage guard should have failed before merge"
+          }
+          if (-not (Test-Path -LiteralPath "locales/haseela.pot")) { Write-Error "locales/haseela.pot is missing"; exit 1 }
+          if ($after.total -lt 500) { Write-Error "the translation scanner found only $($after.total) strings - refusing a build whose template came from a broken scanner"; exit 1 }
+          if ($after.missing -ne 0) { Write-Error "$($after.missing) user-facing strings are still missing from locales/haseela.pot after automatic extraction"; exit 1 }
+
       # عقد المرافق بدري قبل تجميع Nuitka الطويل: تستات الهارنس بتجمّع
       # activator.c بـcl على توقيعات Win32 الحقيقية وتشغّله، فتوقيع نداء غلط
       # (زي RegDeleteValueW بثلاثة معاملات) يبان في ثواني مش بعد ٢٠ دقيقة.
