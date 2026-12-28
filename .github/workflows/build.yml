@@ -1297,9 +1297,11 @@ jobs:
 
   # تحديث فوق تثبيت موجود — الحالة اللي فشلت عند المستخدم في beta.53 ⇒ beta.54
   # وما كانش فيه اختبار ليها: التثبيت الأول (A) وبعده التاني (B) فوقه، وسيرفر
-  # الإشعارات ممكن يكون لسه شغّال. وبعدها الحالة السلبية: ملف مفتوح بمقبض حصري
-  # في مجلد التثبيت ⇒ المثبّت يرفض، والسجل يسمّي الملف بالظبط، والتثبيت الموجود
-  # ما يتلمسش. وبعد ما المقبض يتقفل، نفس التثبيت ينجح.
+  # الإشعارات ممكن يكون لسه شغّال، ومجلد عمل المثبّت هو مجلد التثبيت نفسه —
+  # لأن التطبيق بيشغّله من مجلده، وويندوز بترفض إعادة تسمية مجلد هو مجلد
+  # العمل الحالي لأي عملية (كود 5)، فالتحديث يقف قبل أي نسخ. وبعدها الحالة
+  # السلبية: ملف مفتوح بمقبض حصري في مجلد التثبيت ⇒ المثبّت يرفض، والسجل يسمّي
+  # الملف بالظبط، والتثبيت الموجود ما يتلمسش. وبعد ما المقبض يتقفل، نفس التثبيت ينجح.
   upgrade-test:
     needs: build
     runs-on: windows-latest
@@ -1337,7 +1339,9 @@ jobs:
             Write-Host "the notification server is running (pid $($server.Id))"
           }
           $installer = (Resolve-Path "art/haseela-setup.exe").Path
-          $proc = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
+          # نفس اللي التطبيق بيعمله: المثبّت بيتشغّل ومجلد عمله هو مجلد التثبيت.
+          # قبل الإصلاح ده كان بيخلّي RenameFile تفشل بكود 5.
+          $proc = Start-Process -FilePath $installer -Wait -PassThru -WorkingDirectory $app -ArgumentList @(
             "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"
           )
           Write-Host "install B exit code: $($proc.ExitCode)"
