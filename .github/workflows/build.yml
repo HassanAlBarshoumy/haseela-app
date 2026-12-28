@@ -1294,3 +1294,134 @@ jobs:
           if (Test-Path $shortcut) { Write-Error "shortcut left behind"; exit 1 }
           Write-Host "uninstall cleaned up"
 
+
+  # تحديث فوق تثبيت موجود — الحالة اللي فشلت عند المستخدم في beta.53 ⇒ beta.54
+  # وما كانش فيه اختبار ليها: التثبيت الأول (A) وبعده التاني (B) فوقه، وسيرفر
+  # الإشعارات ممكن يكون لسه شغّال. وبعدها الحالة السلبية: ملف مفتوح بمقبض حصري
+  # في مجلد التثبيت ⇒ المثبّت يرفض، والسجل يسمّي الملف بالظبط، والتثبيت الموجود
+  # ما يتلمسش. وبعد ما المقبض يتقفل، نفس التثبيت ينجح.
+  upgrade-test:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download the built installer
+        uses: actions/download-artifact@v4
+        with:
+          name: haseela-installer
+          path: art
+
+      - name: Install A for the current user
+        shell: pwsh
+        run: |
+          $installer = (Resolve-Path "art/haseela-setup.exe").Path
+          $app = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
+          if (Test-Path $app) { Remove-Item -Path $app -Recurse -Force -ErrorAction SilentlyContinue }
+          $proc = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"
+          )
+          if ($proc.ExitCode -ne 0) { Write-Error "install A failed with $($proc.ExitCode)"; exit 1 }
+          if (-not (Test-Path (Join-Path $app "haseela.exe"))) { Write-Error "A: haseela.exe missing"; exit 1 }
+          Write-Host "A installed"
+
+      - name: Install B over A while the notification server is running
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
+          $toast = Join-Path $app "bin\HaseelaActivate.exe"
+          $server = Start-Process -FilePath $toast -PassThru
+          Start-Sleep -Seconds 5
+          if ($server.HasExited) {
+            Write-Host "the notification server exited on its own; the open-file case is covered by the next step"
+          } else {
+            Write-Host "the notification server is running (pid $($server.Id))"
+          }
+          $installer = (Resolve-Path "art/haseela-setup.exe").Path
+          $proc = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"
+          )
+          Write-Host "install B exit code: $($proc.ExitCode)"
+          if ($proc.ExitCode -ne 0) {
+            $ilog = Join-Path $env:LOCALAPPDATA "Haseela\logs\installer.log"
+            if (Test-Path $ilog) { Get-Content -LiteralPath $ilog -Tail 40 | Write-Host }
+            Write-Error "installing B over A failed with $($proc.ExitCode)"
+            exit 1
+          }
+          if (Get-Process -Name HaseelaActivate -ErrorAction SilentlyContinue) {
+            Write-Error "the notification server is still running after the upgrade"
+            exit 1
+          }
+          if (-not (Test-Path (Join-Path $app "haseela.exe"))) {
+            Write-Error "B: haseela.exe missing after the upgrade"
+            exit 1
+          }
+          if (Test-Path ($app + ".rollback")) {
+            Write-Error "the rollback folder was left behind after a successful upgrade"
+            exit 1
+          }
+          Write-Host "B installed over A"
+
+      - name: A locked file stops the upgrade and the log names it
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
+          $target = Join-Path $app "bin\HaseelaActivate.exe"
+          $ilog = Join-Path $env:LOCALAPPDATA "Haseela\logs\installer.log"
+          if (Test-Path $ilog) { Remove-Item -LiteralPath $ilog -Force }
+          $before = (Get-Item (Join-Path $app "haseela.exe")).LastWriteTimeUtc
+          $handle = [System.IO.File]::Open($target, 'Open', 'Read', 'None')
+          try {
+            $installer = (Resolve-Path "art/haseela-setup.exe").Path
+            $proc = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
+              "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"
+            )
+            Write-Host "locked install exit code: $($proc.ExitCode)"
+            if ($proc.ExitCode -eq 0) {
+              Write-Error "the installer reported success while a file in the install folder was locked"
+              exit 1
+            }
+          } finally {
+            $handle.Dispose()
+          }
+          if (-not (Test-Path $ilog)) { Write-Error "no installer.log was written"; exit 1 }
+          $text = Get-Content -LiteralPath $ilog -Raw
+          Get-Content -LiteralPath $ilog | Write-Host
+          if ($text -notmatch 'could not move the install folder aside \(attempt 3 of 3\)') {
+            Write-Error "the log does not show three attempts at the move"
+            exit 1
+          }
+          if ($text -notmatch 'the entry that could not be renamed is .*HaseelaActivate\.exe') {
+            Write-Error "the log does not name the locked file"
+            exit 1
+          }
+          if (-not (Test-Path (Join-Path $app "haseela.exe"))) {
+            Write-Error "the refused install damaged the existing install"
+            exit 1
+          }
+          $after = (Get-Item (Join-Path $app "haseela.exe")).LastWriteTimeUtc
+          if ($before -ne $after) { Write-Error "the refused install rewrote the existing files"; exit 1 }
+          if (Test-Path ($app + ".rollback")) {
+            Write-Error "a rollback folder was left behind by a refused install"
+            exit 1
+          }
+          Write-Host "the locked install was refused and named the file"
+
+      - name: The upgrade succeeds once the file is released
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
+          $installer = (Resolve-Path "art/haseela-setup.exe").Path
+          $proc = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"
+          )
+          if ($proc.ExitCode -ne 0) {
+            $ilog = Join-Path $env:LOCALAPPDATA "Haseela\logs\installer.log"
+            if (Test-Path $ilog) { Get-Content -LiteralPath $ilog -Tail 40 | Write-Host }
+            Write-Error "the retry after releasing the file failed with $($proc.ExitCode)"
+            exit 1
+          }
+          foreach ($rel in @("haseela.exe", "bin\HaseelaActivate.exe", "unins000.exe")) {
+            if (-not (Test-Path (Join-Path $app $rel))) { Write-Error "missing after the retry: $rel"; exit 1 }
+          }
+          if (Test-Path ($app + ".rollback")) { Write-Error "rollback folder left behind"; exit 1 }
+          Write-Host "the upgrade went through after the file was released"
