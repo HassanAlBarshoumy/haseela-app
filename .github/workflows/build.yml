@@ -1386,7 +1386,7 @@ jobs:
           if (-not (Test-Path (Join-Path $app "haseela.exe"))) { Write-Error "A: haseela.exe missing"; exit 1 }
           Write-Host "A installed"
 
-      - name: Install B over A while the notification server is running
+      - name: Install B over A with the working directory the app really uses
         shell: pwsh
         run: |
           $app = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
@@ -1401,13 +1401,16 @@ jobs:
           }
           Write-Host "the notification server is running (pid $($server.Id))"
           $installer = (Resolve-Path "art/haseela-setup.exe").Path
-          # نفس اللي التطبيق بيعمله: المثبّت بيتشغّل ومجلد عمله هو مجلد التثبيت.
-          # قبل الإصلاح ده كان بيخلّي RenameFile تفشل بكود 5.
+          # زي ما التطبيق بيعمل بالحرف: مجلد عمل مؤقت (updater.installer_working_directory
+          # بترجّع tempfile.gettempdir، والمسار المرفوع بيحطّها في lpDirectory، وعامل
+          # الانتظار بيشغّل المثبّت بـWorkingDirectory = $base). مجلد التثبيت نفسه
+          # ممنوع: الـloader بيورثه، وويندوز بترفض إعادة تسمية مجلد هو مجلد عمل
+          # عملية شغّالة (win32 32) — الحالة اللي في الخطوة اللي بعد كده.
           # -Wait كان بيستنى شجرة العمليات: المثبّت بيفتح التطبيق تاني بعد تثبيت فاشل
           # (RelaunchAppAfterFailure)، فالسطر اللي بعده ما كانش بيوصل أبدًا والوظيفة كانت
           # تتقطع بالـtimeout بدل ما تفشل وتقول السبب.
           $logPath = Join-Path $env:TEMP "haseela-install-install-b-over-a.log"
-          $proc = Start-Process -FilePath $installer -PassThru -WorkingDirectory $app -ArgumentList @(
+          $proc = Start-Process -FilePath $installer -PassThru -WorkingDirectory $env:TEMP -ArgumentList @(
             "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$logPath"
           )
           if (-not $proc.WaitForExit(180000)) {
@@ -1444,6 +1447,71 @@ jobs:
             exit 1
           }
           Write-Host "B installed over A"
+
+      # الحالة اللي المستخدم على بيتا ٥٤ بيعيشها: الـupdater القديم اللي جوه نسخته
+      # بيشغّل المثبّت ومجلد عمله = مجلد التثبيت. المثبّت ما يقدرش ينقل المجلد جانبًا
+      # (الـloader بيورث مجلد العمل ده، وويندوز بترفض إعادة تسمية مجلد هو مجلد عمل
+      # عملية — win32 32)، والخطوة دي بتثبت إن الرفض **آمن**: النسخة القديمة ما
+      # اتلمستش، مفيش مجلد rollback، والمثبّت بيرجّع التطبيق يشتغل.
+      - name: A working directory inside the install folder refuses the upgrade, safely
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA "Programs\Haseela"
+          $ilog = Join-Path $env:LOCALAPPDATA "Haseela\logs\installer.log"
+          if (Test-Path $ilog) { Remove-Item -LiteralPath $ilog -Force }
+          $exe = Join-Path $app "haseela.exe"
+          if (-not (Test-Path $exe)) { Write-Error "no installed app to protect"; exit 1 }
+          $before = (Get-Item $exe).LastWriteTimeUtc
+          $beforeSize = (Get-Item $exe).Length
+          $installer = (Resolve-Path "art/haseela-setup.exe").Path
+          $logPath = Join-Path $env:TEMP "haseela-install-legacy-working-directory.log"
+          $proc = Start-Process -FilePath $installer -PassThru -WorkingDirectory $app -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$logPath"
+          )
+          if (-not $proc.WaitForExit(180000)) {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            Write-Error "the installer did not exit within 180 seconds"
+            exit 1
+          }
+          $proc.Refresh()
+          Write-Host "installer exit code (legacy working directory): $($proc.ExitCode)"
+          if ($proc.ExitCode -eq 0) {
+            Write-Error "the installer reported success while its working directory was the install folder"
+            exit 1
+          }
+          if (-not (Test-Path $ilog)) { Write-Error "no installer.log was written"; exit 1 }
+          $text = Get-Content -LiteralPath $ilog -Raw
+          Get-Content -LiteralPath $ilog | Write-Host
+          if ($text -notmatch 'win32 error 32') {
+            Write-Error "the log does not carry win32 error 32"
+            exit 1
+          }
+          if ($text -notmatch 'could not move the install folder aside \(attempt 3 of 3\)') {
+            Write-Error "the log does not show three attempts at the move"
+            exit 1
+          }
+          $after = (Get-Item $exe).LastWriteTimeUtc
+          if ($before -ne $after) { Write-Error "the refused upgrade rewrote the existing app"; exit 1 }
+          if ((Get-Item $exe).Length -ne $beforeSize) { Write-Error "the refused upgrade changed the app size"; exit 1 }
+          if (Test-Path ($app + ".rollback")) {
+            Write-Error "a rollback folder was left behind by the refused upgrade"
+            exit 1
+          }
+          # المثبّت بيرجّع التطبيق بعد الرفض؛ بندّيه لحد ١٥ ثانية يظهر بدل ما
+          # نقرأ لحظة ما لسه ما اشتغلتش.
+          $deadline = (Get-Date).AddSeconds(15)
+          do {
+            $leftover = @(Get-Process -Name haseela, HaseelaActivate -ErrorAction SilentlyContinue)
+            if ($leftover.Count -gt 0) { break }
+            Start-Sleep -Milliseconds 500
+          } while ((Get-Date) -lt $deadline)
+          Write-Host "leftover app processes after the refused upgrade: $($leftover.Count) (killed)"
+          if ($leftover.Count -eq 0) {
+            Write-Error "the installer did not relaunch the app after the refused upgrade"
+            exit 1
+          }
+          if ($leftover.Count -gt 0) { $leftover | Stop-Process -Force -ErrorAction SilentlyContinue }
+          Write-Host "the legacy working directory fails with win32 32 and leaves the install untouched"
 
       - name: A locked file stops the upgrade and the log names it
         shell: pwsh
@@ -1562,8 +1630,11 @@ jobs:
             # -Wait كان بيستنى شجرة العمليات: المثبّت بيفتح التطبيق تاني بعد تثبيت فاشل
             # (RelaunchAppAfterFailure)، فالسطر اللي بعده ما كانش بيوصل أبدًا والوظيفة كانت
             # تتقطع بالـtimeout بدل ما تفشل وتقول السبب.
+            # المثبّت نفسه بمجلد عمل مؤقت، فاللي ماسك المجلد هو العملية النايمة **بس**
+            # (كود ٥: ملف/مجلد مستخدم). لو شغّلناه بمجلد التثبيت، الـloader بيبقى ماسك
+            # المجلد كمان والكود يبقى ٣٢ — وده اللي خطوة «الرفض الآمن» بتقيسه لوحدها.
             $logPath = Join-Path $env:TEMP "haseela-install-working-directory.log"
-            $proc = Start-Process -FilePath $installer -PassThru -WorkingDirectory $app -ArgumentList @(
+            $proc = Start-Process -FilePath $installer -PassThru -WorkingDirectory $env:TEMP -ArgumentList @(
               "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$logPath"
             )
             if (-not $proc.WaitForExit(180000)) {
