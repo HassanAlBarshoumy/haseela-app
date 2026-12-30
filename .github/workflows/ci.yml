@@ -53,6 +53,48 @@ jobs:
       - name: The bundle guard fails on a missing file and passes on a full one
         run: python3 .github/scripts/test_check_bundle_complete.py
 
+  # ترجمة المرافق الناتيف بس (cl /c)، على كل push: ثوانٍ مش دقايق، وبتدّي
+  # إشارة على تعديل activation/activator.c قبل ما السويت الكاملة تشتغل.
+  # نفس تعريفات build_activator.ps1 (‏/W4 /WX /utf-8 /MT /DUNICODE)، فأي
+  # تحذير جديد بيفشل هنا زي ما بيفشل في البناء الحقيقي.
+  compile-companion:
+    needs: build-contract
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out harness repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Check out private source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: ${{ inputs.ref || github.ref_name }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Compile the activation companion (compile only)
+        shell: pwsh
+        working-directory: src
+        run: |
+          $src = "activation/activator.c"
+          if (-not (Test-Path $src)) { Write-Error "activator source missing: $src"; exit 1 }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path $vswhere)) { Write-Error "vswhere not found"; exit 1 }
+          $install = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $install) { Write-Error "MSVC C++ toolset not found on this runner"; exit 1 }
+          $devcmd = Join-Path $install "Common7\Tools\VsDevCmd.bat"
+          if (-not (Test-Path $devcmd)) { Write-Error "VsDevCmd.bat not found: $devcmd"; exit 1 }
+          $obj = Join-Path $env:RUNNER_TEMP "activator.obj"
+          $line = "call `"$devcmd`" -arch=amd64 -host_arch=amd64 >nul 2>&1 && cl /nologo /O2 /MT /W4 /WX /utf-8 /DNOMINMAX /DUNICODE /D_UNICODE /c `"$src`" /Fo:`"$obj`""
+          cmd /c $line
+          $code = $LASTEXITCODE
+          if ($code -ne 0) { Write-Error "activator.c did not compile clean (cl exit code $code)"; exit $code }
+          if (-not (Test-Path $obj)) { Write-Error "cl reported success but produced no object file"; exit 1 }
+          Write-Host ("activator.c compiled clean with /W4 /WX ({0:N0} bytes)" -f (Get-Item $obj).Length)
+
   test:
     needs: build-contract
     runs-on: windows-latest
