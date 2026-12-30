@@ -239,13 +239,19 @@ jobs:
           # ومش بتوصل سجل الـjob؛ الوكيل اللي بيفشل عليها بيفضل يدوّر على الرقم
           # اللي محتاج ينزّل السقف عشانه. البنود دي بتتعاد طباعتها هنا وفي
           # الملخص، بصيغة ثابتة: أرقام بس، بلا مسار ولا اسم ملف.
+          # المصدر الأول هو ملخّص التشغيل: التستات بتكتب فيه مباشرة. مخرجات
+          # pytest لوحدها ما بتنفعش لأن pytest بيمسك sys.__stdout__ جوه الكابتشر.
           gates = []
-          try:
-              gate_source = open(os.path.join(temp, "pytest-out.txt"), encoding="utf-8", errors="replace")
-              out_lines = gate_source.read().splitlines()
-              gate_source.close()
-          except OSError:
-              out_lines = []
+          out_lines = []
+          for candidate in (os.environ.get("GITHUB_STEP_SUMMARY"), os.path.join(temp, "pytest-out.txt")):
+              if not candidate:
+                  continue
+              try:
+                  handle = open(candidate, encoding="utf-8", errors="replace")
+                  out_lines.extend(handle.read().splitlines())
+                  handle.close()
+              except OSError:
+                  continue
           for line in out_lines:
               text = line.strip()
               if text.startswith("kharita:") or text.startswith("mypy: errors=") or text.startswith("env: mypy="):
