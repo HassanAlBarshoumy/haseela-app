@@ -156,6 +156,12 @@ jobs:
             Write-Host "no junit report was produced; last 50 lines of pytest output:"
             Get-Content $outFile -Tail 50
           }
+          # ملخص التشغيل ملف لكل خطوة، واللي التستات بتكتب فيه هو ملف خطوة
+          # pytest مش خطوة التلخيص. بناخد نسخة منه هنا عشان التلخيص يقدر
+          # يقرا أرقام البوابة (kharita وmypy) ويطبعها في سجل الـjob.
+          if (Test-Path $env:GITHUB_STEP_SUMMARY) {
+            Copy-Item $env:GITHUB_STEP_SUMMARY (Join-Path $env:RUNNER_TEMP 'gate-summary.md') -Force
+          }
           Write-Host "test run finished"
 
       - name: Summarise (counts and names of failing tests)
@@ -264,7 +270,11 @@ jobs:
           # pytest لوحدها ما بتنفعش لأن pytest بيمسك sys.__stdout__ جوه الكابتشر.
           gates = []
           out_lines = []
-          for candidate in (os.environ.get("GITHUB_STEP_SUMMARY"), os.path.join(temp, "pytest-out.txt")):
+          for candidate in (
+              os.path.join(temp, "gate-summary.md"),
+              os.environ.get("GITHUB_STEP_SUMMARY"),
+              os.path.join(temp, "pytest-out.txt"),
+          ):
               if not candidate:
                   continue
               try:
