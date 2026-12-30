@@ -1,0 +1,158 @@
+name: Book performance (Windows numbers)
+
+# أرقام ويندوز للكتاب: استيراد، فتح، أول رسم، تنقّل، ذروة ذاكرة، وجلسة ٣٠ دقيقة.
+#
+# ليه workflow لوحده مش جوب في ci.yml: جوب الـtest في ci.yml سقفه ٤٥ دقيقة وخطوة
+# pytest ٣٥، والجلسة المتواصلة لوحدها ٣٠ دقيقة استخدام متواصل. تقطيعها على
+# أكتر من جوب بيقيس إقلاع بارد متكرر مش جلسة واحدة، والتسريب بيتقاس بانحراف
+# الذاكرة داخل الجلسة نفسها. فالجوب هنا سقفه ٦٠ دقيقة والخطوة ٤٥.
+#
+# الأرقام كلها من windows-latest. أرقام لينكس مش بديل: نفس الكتاب على لينكس
+# بيتقاس في مكان تاني ومينفعش يتحوّل لسقف ويندوز.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Private-source ref (branch, tag or commit SHA). Defaults to perf/book-measure.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-book-${{ inputs.ref || 'perf/book-measure' }}
+  cancel-in-progress: false
+
+jobs:
+  real-book:
+    name: real book (10682 segments)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out harness repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Check out private source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: ${{ inputs.ref || 'perf/book-measure' }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.15"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip --quiet
+          python -m pip install --quiet -r src/requirements-dev.txt
+          python -m pip install --quiet psutil
+          if ($LASTEXITCODE -ne 0) { Write-Error "dependency install failed"; exit 1 }
+
+      - name: Measure the real book (import, open, first paint, navigation, memory)
+        shell: pwsh
+        working-directory: src
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python tests/perf/measure_book.py --book tests/perf/fixtures/philosophy-book.docx --label real-book --nav-steps 300 --jumps 100
+          if ($LASTEXITCODE -ne 0) { Write-Error "measurement failed (real book)"; exit 1 }
+
+  big-book:
+    name: synthetic 142000 segments
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out harness repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Check out private source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: ${{ inputs.ref || 'perf/book-measure' }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.15"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip --quiet
+          python -m pip install --quiet -r src/requirements-dev.txt
+          python -m pip install --quiet psutil
+          if ($LASTEXITCODE -ne 0) { Write-Error "dependency install failed"; exit 1 }
+
+      - name: Generate the 142000-segment book
+        shell: pwsh
+        working-directory: src
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "big-book.docx"
+          python tests/perf/generate_book.py --segments 142000 --out $out
+          if ($LASTEXITCODE -ne 0) { Write-Error "generator failed"; exit 1 }
+
+      - name: Measure the 142000-segment book
+        shell: pwsh
+        working-directory: src
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "big-book.docx"
+          python tests/perf/measure_book.py --book $out --label big-142k --nav-steps 200 --jumps 60
+          if ($LASTEXITCODE -ne 0) { Write-Error "measurement failed (142k book)"; exit 1 }
+
+  soak-30min:
+    name: 30-minute continuous session
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out harness repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Check out private source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: ${{ inputs.ref || 'perf/book-measure' }}
+          path: src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python 3.15
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.15"
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip --quiet
+          python -m pip install --quiet -r src/requirements-dev.txt
+          python -m pip install --quiet psutil
+          if ($LASTEXITCODE -ne 0) { Write-Error "dependency install failed"; exit 1 }
+
+      # ٣٠ دقيقة استخدام متواصل في جلسة واحدة: تنقّل مستمر، قفزات، إعادة فتح
+      # الكتاب، وقراءة إحصاءات. الميل على آخر ٢٠ دقيقة هو رقم التسريب.
+      - name: Measure a 30-minute continuous session
+        shell: pwsh
+        working-directory: src
+        timeout-minutes: 45
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python tests/perf/measure_book.py --book tests/perf/fixtures/philosophy-book.docx --label soak --nav-steps 200 --jumps 40 --soak-seconds 1800
+          if ($LASTEXITCODE -ne 0) { Write-Error "measurement failed (soak)"; exit 1 }
