@@ -101,7 +101,8 @@ QT_REQUIRED_PLUGINS = (
 SYSTEM_DLL_PREFIXES = ("api-ms-win-", "ext-ms-win-")
 SYSTEM_DLLS = frozenset(
     """
-    activeds.dll aclui.dll advapi32.dll authz.dll avrt.dll bcrypt.dll cfgmgr32.dll
+    activeds.dll aclui.dll advapi32.dll authz.dll avrt.dll bcrypt.dll bcryptprimitives.dll
+    cfgmgr32.dll
     comctl32.dll comdlg32.dll comsvcs.dll credui.dll crypt32.dll d2d1.dll d3d11.dll
     d3d12.dll d3d9.dll dbghelp.dll dcomp.dll dnsapi.dll dsound.dll dwmapi.dll
     dwrite.dll dxcompiler.dll dxcore.dll dxgi.dll dxgidebug.dll dxil.dll dxva2.dll
