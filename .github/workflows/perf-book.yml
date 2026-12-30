@@ -16,6 +16,12 @@ on:
         description: Private-source ref (branch, tag or commit SHA). Defaults to perf/book-measure.
         required: false
         type: string
+      only:
+        description: Which measurement to run (all = the three jobs).
+        required: false
+        type: choice
+        default: all
+        options: [all, real, big, soak]
 
 permissions:
   contents: read
@@ -27,6 +33,7 @@ concurrency:
 jobs:
   real-book:
     name: real book (10682 segments)
+    if: ${{ inputs.only == 'all' || inputs.only == 'real' }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -67,6 +74,7 @@ jobs:
 
   big-book:
     name: synthetic 142000 segments
+    if: ${{ inputs.only == 'all' || inputs.only == 'big' }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -116,6 +124,7 @@ jobs:
 
   soak-30min:
     name: 30-minute continuous session
+    if: ${{ inputs.only == 'all' || inputs.only == 'soak' }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
