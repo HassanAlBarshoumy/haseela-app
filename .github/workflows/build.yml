@@ -780,14 +780,28 @@ jobs:
           if ($pyd.Count -eq 0) { Write-Error "fsrs_rs_python*.pyd missing from the bundle"; exit 1 }
           Write-Host ("bundled fsrs extension: {0} ({1:N0} bytes)" -f $pyd[0].Name, $pyd[0].Length)
           $exe = Join-Path $bundle "haseela.exe"
+          if (-not (Test-Path $exe)) { Write-Error "haseela.exe not found for the FSRS optimizer smoke"; exit 1 }
           $env:QT_QPA_PLATFORM = "offscreen"
           $env:HASEELA_SMOKE_FSRS = "1"
-          $output = & $exe 2>&1
-          $code = $LASTEXITCODE
-          Write-Host ($output -join "`n")
-          if ($code -ne 0) { Write-Error "the built FSRS optimizer smoke exited with code $code"; exit 1 }
-          if (-not ($output -match "fsrs-optimizer-smoke-ok:21")) {
-            Write-Error "the built app did not report a working FSRS optimizer with 21 parameters"
+          # التطبيق مبني بلا نافذة كونسول، وPowerShell ما بينتظرش تطبيقات الواجهة
+          # عند تشغيلها بـ&، فيبقى $LASTEXITCODE فارغًا. والنتيجة بتتقرا من ملف
+          # كتبه التطبيق نفسه، مش من stdout.
+          $resultFile = Join-Path $env:RUNNER_TEMP "fsrs-smoke.txt"
+          if (Test-Path $resultFile) { Remove-Item $resultFile -Force }
+          $env:HASEELA_SMOKE_FSRS_OUT = $resultFile
+          $outFile = Join-Path $env:RUNNER_TEMP "fsrs-smoke.out"
+          $errFile = Join-Path $env:RUNNER_TEMP "fsrs-smoke.err"
+          $proc = Start-Process -FilePath (Resolve-Path $exe).Path -Wait -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+          $lines = @()
+          if (Test-Path $outFile) { $lines += Get-Content $outFile }
+          if (Test-Path $errFile) { $lines += Get-Content $errFile }
+          if ($lines.Count -gt 0) { Write-Host ($lines -join "`n") }
+          $result = ""
+          if (Test-Path $resultFile) { $result = (Get-Content $resultFile -Raw).Trim() }
+          Write-Host ("fsrs-smoke-exit: {0} result: [{1}]" -f $proc.ExitCode, $result)
+          if ($proc.ExitCode -ne 0) { Write-Error "the built FSRS optimizer smoke exited with code $($proc.ExitCode)"; exit 1 }
+          if ($result -ne "fsrs-optimizer-smoke-ok:21") {
+            Write-Error "the built app did not report a working FSRS optimizer with 21 parameters (got: [$result])"
             exit 1
           }
           Write-Host "built-fsrs-optimizer-smoke-ok"
