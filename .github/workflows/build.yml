@@ -474,6 +474,14 @@ jobs:
           # فالفلاج لوحده بيشحن الرخص والإشعارات ويسقط كل موديول — بناء أخضر
           # و``.bok`` ميت، لأن ``bok/jet.py`` بيستورد ``access_parser`` من هنا.
           # عشان كده كل مجلد بياخد ملفاته صريحة بـ``--include-data-files``.
+          # ``fsrs_optimizer`` موجود في فرع الأوبتيميزر بس قبل الدمج: بناء
+          # ``main`` قبل الدمج كان بيفشل بـ«failed to locate module
+          # 'fsrs_optimizer'» (البناء الليلي 270)، فيسقط بناء كامل على غياب
+          # موديول لسه ما اتدمجش. الفلاج بيتضاف لما الملف يكون موجود فعلاً.
+          $fsrsModuleFlag = @()
+          if (Test-Path "fsrs_optimizer.py") {
+            $fsrsModuleFlag = @("--include-module=fsrs_optimizer")
+          }
           python -m nuitka `
             --standalone `
             --nofollow-import-to=pymupdf `
@@ -506,7 +514,7 @@ jobs:
             --include-module=media_store `
             --include-module=smoke_checks `
             --include-package=fsrs_rs_python `
-            --include-module=fsrs_optimizer `
+            @fsrsModuleFlag `
             --include-module=_relay_key `
             --include-module=import_profile_store `
             --include-module=ui.windows.deck_ops `
