@@ -306,6 +306,51 @@ jobs:
           python -m pytest -q tests/test_activator_install_scope.py tests/test_activator_review_round4.py tests/test_activator_app_identity.py
           if ($LASTEXITCODE -ne 0) { Write-Error "companion C contract tests failed"; exit 1 }
 
+      # محرّك تحسين أوزان FSRS (fsrs-rs-python) مالوش wheel لويندوز على بايثون
+      # 3.15: آخر إصدار (0.9.3) ناشر cp315 لـmanylinux بس. فبيتبنى من الـsdist
+      # هنا مرة واحدة، والـwheel بيتكاش بين الرانات. الحزمة مبنية على pyo3 0.29
+      # اللي سقفه CPython 3.15، فما فيش أي تجاوز لسقف النسخة: لو رفض البناء
+      # 3.15 في أي مرحلة، الإصدار بيفشل هنا بدل ما يطلع بلا محرّك تحسين ويوعد
+      # بميزة مش موجودة. الخطوة بعد إعداد MSVC لأن rustc بيحتاج رابط MSVC.
+      - name: Restore the FSRS optimizer wheel
+        id: fsrs-wheel-cache
+        uses: actions/cache@v4
+        with:
+          path: wheelhouse
+          key: fsrs-rs-python-0.9.3-${{ runner.os }}-py${{ steps.setup-python.outputs.python-version || '3.15' }}
+
+      - name: Build and install the FSRS optimizer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force wheelhouse | Out-Null
+          $cached = @(Get-ChildItem wheelhouse -Filter "fsrs_rs_python-0.9.3-*.whl" -ErrorAction SilentlyContinue)
+          if ($cached.Count -gt 0) {
+            Write-Host ("fsrs-wheel-cache-hit: {0}" -f $cached[0].Name)
+          } else {
+            if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+              $init = Join-Path $env:RUNNER_TEMP "rustup-init.exe"
+              Invoke-WebRequest -Uri "https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe" -OutFile $init
+              & $init -y --default-toolchain stable-x86_64-pc-windows-msvc --profile minimal
+              if ($LASTEXITCODE -ne 0) { Write-Error "rustup install failed"; exit 1 }
+              $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+            }
+            cargo --version
+            rustc --version
+            python -m pip wheel --no-deps "fsrs-rs-python==0.9.3" -w wheelhouse
+            if ($LASTEXITCODE -ne 0) {
+              Write-Error ("building fsrs-rs-python 0.9.3 from source failed on Python {0}" -f (& python -V 2>&1))
+              exit 1
+            }
+          }
+          $wheel = @(Get-ChildItem wheelhouse -Filter "fsrs_rs_python-0.9.3-*.whl")
+          if ($wheel.Count -eq 0) { Write-Error "no fsrs-rs-python wheel in wheelhouse"; exit 1 }
+          Write-Host ("fsrs-wheel: {0} ({1:N0} bytes)" -f $wheel[0].Name, $wheel[0].Length)
+          python -m pip install $wheel[0].FullName
+          if ($LASTEXITCODE -ne 0) { Write-Error "installing the fsrs-rs-python wheel failed"; exit 1 }
+          python -c "import sys, fsrs_rs_python; print('fsrs-rs-python ok:', len(fsrs_rs_python.DEFAULT_PARAMETERS), 'parameters on', sys.version.split()[0])"
+          if ($LASTEXITCODE -ne 0) { Write-Error "the built fsrs-rs-python wheel cannot be imported"; exit 1 }
+
       # مفتاح وسيط تقارير الأخطاء يُكتب في ملف غير متعقَّب قبل البناء ويُحذف بعده،
       # فلا يظهر في git ولا في أي سجل. غياب السر لا يفشل البناء، بل يعطّل التقارير.
       # نصوص Qt القياسية مثل قوائم السياق وأزرار الحوارات تحتاج ملف الترجمة داخل
@@ -460,6 +505,8 @@ jobs:
             --include-module=anki_writer `
             --include-module=media_store `
             --include-module=smoke_checks `
+            --include-package=fsrs_rs_python `
+            --include-module=fsrs_optimizer `
             --include-module=_relay_key `
             --include-module=import_profile_store `
             --include-module=ui.windows.deck_ops `
@@ -721,6 +768,30 @@ jobs:
       #      wheels الصوت: ويندوز بيحمّل الصورة من جدول المقاطع وبيحل الاستيراد
       #      من .edata، ومش بيقرا .debug_* ولا جدول الرموز أصلًا. ٢٥ ميجا في
       #      تلات ملفات، والسكربت بيرفض أي ملف جدول التصدير بتاعه بيتغير.
+      # الفحص الحقيقي لمحرّك التحسين: وجود .pyd في المجلد مش دليل إنه بيتحمّل
+      # (اعتمادية Rust مستبعدة بتفشل وقت الاستيراد، والتجميد بيغيّر مسار
+      # البحث). بنشغّل النسخة المبنية نفسها على مسار فحص بيدرّب على سجل صغير
+      # ويطبع عدد الأوزان، فالفشل بيبان قبل التغليف مش عند المستخدم.
+      - name: Verify the FSRS optimizer inside the built bundle
+        shell: pwsh
+        run: |
+          $bundle = "src/dist/main.dist"
+          $pyd = @(Get-ChildItem $bundle -Recurse -Filter "fsrs_rs_python*.pyd" -ErrorAction SilentlyContinue)
+          if ($pyd.Count -eq 0) { Write-Error "fsrs_rs_python*.pyd missing from the bundle"; exit 1 }
+          Write-Host ("bundled fsrs extension: {0} ({1:N0} bytes)" -f $pyd[0].Name, $pyd[0].Length)
+          $exe = Join-Path $bundle "haseela.exe"
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $env:HASEELA_SMOKE_FSRS = "1"
+          $output = & $exe 2>&1
+          $code = $LASTEXITCODE
+          Write-Host ($output -join "`n")
+          if ($code -ne 0) { Write-Error "the built FSRS optimizer smoke exited with code $code"; exit 1 }
+          if (-not ($output -match "fsrs-optimizer-smoke-ok:21")) {
+            Write-Error "the built app did not report a working FSRS optimizer with 21 parameters"
+            exit 1
+          }
+          Write-Host "built-fsrs-optimizer-smoke-ok"
+
       - name: Slim the bundle before the guards run
         shell: pwsh
         run: |
