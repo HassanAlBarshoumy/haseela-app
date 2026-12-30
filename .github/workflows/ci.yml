@@ -230,11 +230,32 @@ jobs:
                   passed=passed, **totals
               )
           )
-          # أسماء الاختبارات الفاشلة وحدها تُطبع في هذا السجل العام؛ لا تقارير
-          # ولا أي أثر يُرفع. صاحب المستودع وافق على طباعة الأسماء (80240364).
+          # أسماء الاختبارات الفاشلة تُطبع في هذا السجل العام، ومعاها رسالة
+          # التست نفسها بعد تنظيفها: من غير مسار مطلق، ومن غير اسم مستخدم،
+          # وبحد ٣٠٠ حرف، وبلا أي محتوى ملفات. اللي ما بيتنضّفش بيتشال،
+          # والاسم لوحده بيفضل كافي لو التنظيف ما ضمنش النتيجة.
+          def _printable_failure(text):
+              if not text:
+                  return ""
+              cleaned = re.sub(r"%\s*(?:APPDATA|LOCALAPPDATA|USERPROFILE|TEMP|TMP)%[^\s\"']*", "<path>", text, flags=re.IGNORECASE)
+              cleaned = re.sub(r"[A-Za-z]:\\[^\s\"']*", "<path>", cleaned)
+              cleaned = re.sub(r"(?<![\w<])/(?:[^\s\"']+)", "<path>", cleaned)
+              cleaned = re.sub(r"\bUsers[\\/][^\s\\/]+", "<path>", cleaned, flags=re.IGNORECASE)
+              cleaned = re.sub(r"[^\s\"']*\\[^\s\"']*", "<path>", cleaned)
+              cleaned = " ".join(cleaned.split())
+              if re.search(r"[A-Za-z]:\\|(?:^|\s)/(?:Users|home|tmp|var|mnt)/|\bUsers[\\/]", cleaned):
+                  return ""
+              return cleaned[:300]
+
           for case in (item for suite in suites for item in suite.iter("testcase")):
-              if case.find("failure") is not None or case.find("error") is not None:
-                  print(f"FAILED {case.get('classname', '')}::{case.get('name', '')}")
+              node = case.find("failure")
+              if node is None:
+                  node = case.find("error")
+              if node is None:
+                  continue
+              name = f"FAILED {case.get('classname', '')}::{case.get('name', '')}"
+              reason = _printable_failure(node.get("message") or (node.text or ""))
+              print(f"{name} - {reason}" if reason else name)
           # أرقام البوابة (kharita وmypy) الاختبارات بتحطها في ملخّص التشغيل،
           # ومش بتوصل سجل الـjob؛ الوكيل اللي بيفشل عليها بيفضل يدوّر على الرقم
           # اللي محتاج ينزّل السقف عشانه. البنود دي بتتعاد طباعتها هنا وفي
