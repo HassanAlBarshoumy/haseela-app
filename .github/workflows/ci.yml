@@ -235,6 +235,31 @@ jobs:
           for case in (item for suite in suites for item in suite.iter("testcase")):
               if case.find("failure") is not None or case.find("error") is not None:
                   print(f"FAILED {case.get('classname', '')}::{case.get('name', '')}")
+          # أرقام البوابة (kharita وmypy) الاختبارات بتحطها في ملخّص التشغيل،
+          # ومش بتوصل سجل الـjob؛ الوكيل اللي بيفشل عليها بيفضل يدوّر على الرقم
+          # اللي محتاج ينزّل السقف عشانه. البنود دي بتتعاد طباعتها هنا وفي
+          # الملخص، بصيغة ثابتة: أرقام بس، بلا مسار ولا اسم ملف.
+          gates = []
+          try:
+              gate_source = open(os.path.join(temp, "pytest-out.txt"), encoding="utf-8", errors="replace")
+              out_lines = gate_source.read().splitlines()
+              gate_source.close()
+          except OSError:
+              out_lines = []
+          for line in out_lines:
+              text = line.strip()
+              if text.startswith("kharita:") or text.startswith("mypy: errors=") or text.startswith("env: mypy="):
+                  gates.append(text)
+              match = re.match(r"mypy: errors=(\d+)", text)
+              if match:
+                  gates.append(f"mypy_errors: {match.group(1)}")
+          for line in gates:
+              print(line)
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path and gates:
+              with open(summary_path, "a", encoding="utf-8") as handle:
+                  handle.write("\n```\n" + "\n".join(gates) + "\n```\n")
+
           if totals["tests"] == 0:
               print("RESULT: FAIL (no tests collected)")
               sys.exit(1)
