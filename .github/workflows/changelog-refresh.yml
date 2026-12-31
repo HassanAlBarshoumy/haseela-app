@@ -1,0 +1,67 @@
+name: Refresh changelog.json
+
+# سجل التغييرات اللي التطبيق بيقراه ملف ثابت على main
+# (raw.githubusercontent.com/.../main/changelog.json). قبل كده كان بيتحدّث
+# بالإيد فاتجمّد من ٢٤ نوفمبر والنافذة فضلت بتوري beta.57. الخطوة دي بتعيد
+# توليده من الـAPI عند كل نشر أو تعديل أو حذف إصدار، فمفيش تحديث يدوي تاني.
+on:
+  release:
+    types: [published, edited, deleted]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: changelog-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Regenerate changelog.json from the Releases API
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: python3 .github/scripts/refresh_changelog.py
+
+      - name: Commit and push when it changed
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- changelog.json; then
+            echo "changelog.json already current"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add changelog.json
+          # [skip ci]: تحديث بيانات، مش تغيير كود — ما يشغّلش الهارنس كله.
+          git commit -m "سجل التغييرات: تحديث تلقائي من الإصدارات [skip ci]"
+          for attempt in 1 2 3; do
+            git pull --rebase --autostash origin main
+            if git push origin HEAD:main; then
+              echo "pushed on attempt $attempt"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::could not push changelog.json to main"
+          exit 1
+
+      - name: Show the published state
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          data = json.load(open("changelog.json", encoding="utf-8"))
+          print("entries", len(data), "newest", data[0]["tag_name"], data[0]["published_at"])
+          PY
