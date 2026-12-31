@@ -1075,11 +1075,19 @@ jobs:
           Write-Host "smoke-launch-ok: process stayed alive for 8s and haseela_media exists"
 
           # المفتاح لازم يكون مقروءًا فعليًا داخل التطبيق المبني، لا مجرد موجود في الملف.
-          $logPath = Join-Path $env:APPDATA "Haseela\logs\haseela.log"
-          if (-not (Test-Path $logPath)) {
-            Write-Error "App log not found after smoke launch: $logPath"
+          # السجلات بعد توحيد المجلدات بقت في %LOCALAPPDATA%\Haseela\logs،
+          # والمسار القديم %APPDATA%\Haseela\logs بيفضل مقروء وقت الترحيل.
+          # الفحص فضل على القديم فأسقط البناء ٢٧٦ بعد ما التطبيق اتبنى واشتغل.
+          $logCandidates = @(
+            (Join-Path $env:LOCALAPPDATA "Haseela\logs\haseela.log"),
+            (Join-Path $env:APPDATA "Haseela\logs\haseela.log")
+          )
+          $logPath = @($logCandidates | Where-Object { Test-Path -LiteralPath $_ })[0]
+          if (-not $logPath) {
+            Write-Error ("App log not found after smoke launch: " + ($logCandidates -join " or "))
             exit 1
           }
+          Write-Host "app log found: $logPath"
           $logLines = Get-Content -LiteralPath $logPath
           $sourceLine = @($logLines | Where-Object { $_ -match "relay-key-source:" } | Select-Object -Last 1)
           if ($sourceLine.Count -eq 0) {
