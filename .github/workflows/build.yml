@@ -211,9 +211,19 @@ jobs:
                 '> نسخة للتجربة قبل الإصدار النهائي. البرنامج لا يعرض الإصدارات التجريبية تلقائيًا:',
                 '> قناة البيتا مغلقة افتراضيًا، والفحص العادي يرى الإصدارات المستقرة فقط.',
                 ''
-              ) -join "`n"
-              $body = $header + "`n" + (Get-Content -LiteralPath $notesPath -Raw -Encoding utf8)
-              Set-Content -Path notes.md -Value $body -Encoding utf8
+              ) -join "`r`n"
+              $body = $header + "`r`n" + (Get-Content -LiteralPath $notesPath -Raw -Encoding utf8)
+              # كتابة صريحة بأسطر CRLF: Set-Content طلعت في بيتا ٥٩ ترويسة على
+              # سطر واحد متصل (المؤشرات > جوّه السطر)، والجسم اتنشر مش مرتب.
+              [System.IO.File]::WriteAllText(
+                (Join-Path (Get-Location) "notes.md"),
+                $body,
+                [System.Text.UTF8Encoding]::new($false)
+              )
+              if (-not (Select-String -LiteralPath "notes.md" -Pattern '(?m)^> ' -Quiet)) {
+                Write-Host "::error::the beta header was written as one line; refusing to publish malformed notes"
+                exit 1
+              }
             }
             if (-not (Select-String -LiteralPath notes.md -Pattern $tag -SimpleMatch -Quiet)) {
               Write-Host "::error::notes.md does not mention $tag; refusing to publish notes that are not for this tag"
