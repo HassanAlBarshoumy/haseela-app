@@ -178,6 +178,11 @@ jobs:
           # وبيتحدد في مسار البيتا اليومي من غير نشر — لو اتقرا هنا، الوسم التجريبي
           # بيدخل حارس الملاحظات ويوقع البيتا بعد البناء كله.
           if (-not $tag -and $env:PUBLISH_TAG) { $tag = $env:PUBLISH_TAG.Trim() }
+          # notes.md الملتزَم في المستودع العام قديم (آخر تحديث له ٢٠ أكتوبر، ونصه
+          # ملاحظات v1.4.2). generate-notes بيقصد ما يكتبوش لوسم بيتا، فخطوة النشر
+          # كانت بتاخد الملف القديم زي ما هو: بيتا ٥٨ اتنشرت بملاحظات v1.4.2.
+          # نمسحه قبل التوليد ونتأكد إن اللي بيتنشر اتكتب في التشغيل ده نفسه.
+          if (Test-Path -LiteralPath notes.md) { Remove-Item -LiteralPath notes.md -Force }
           ./.github/scripts/generate-notes.ps1 `
             -RepoFullName "$env:GITHUB_REPOSITORY" `
             -SourcePath src `
@@ -189,12 +194,31 @@ jobs:
             Write-Host "::error::changelog snapshot was not generated"
             exit 1
           }
-          # الحارس بيتبع شرط generate-notes نفسه: السكربت بيعتبر «إصدار» بس الوسم
-          # المطابق لـ^vX.Y.Z$ وبيكتب notes.md وقتها بس. أي وسم تجريبي
-          # (v2.4.0-beta.54) بيعدّي زي الأول، والمستقر بس هو اللي بيطالب بملاحظات.
-          if ($tag -match '^v[0-9]+\.[0-9]+\.[0-9]+$' -and -not (Test-Path "notes.md")) {
-            Write-Host "::error::release notes were not generated for $tag"
-            exit 1
+          # ملاحظات أي وسم بيتنشر (بيتا أو مستقر) لازم تكون موجودة كملف مصدر باسم
+          # الوسم، زي ما beta-release.yml بيشترط بالحرف. غياب الشرط ده للبيتا هو
+          # اللي خلّى بيتا ٥٨ تنشر بنص v1.4.2 الملتزَم.
+          if ($tag) {
+            $notesPath = "src/docs/releases/$tag.md"
+            if (-not (Test-Path -LiteralPath $notesPath)) {
+              Write-Host "::error::missing release notes for ${tag}: $notesPath"
+              exit 1
+            }
+            if (-not (Test-Path "notes.md")) {
+              # بيتا: generate-notes ما بيكتبش notes.md، فبنكتبه من ملف الوسم بنفس
+              # ترويسة الإصدار التجريبي اللي beta-release.yml بيضيفها.
+              $header = @(
+                '> **إصدار تجريبي (بيتا) - ' + $tag + '**',
+                '> نسخة للتجربة قبل الإصدار النهائي. البرنامج لا يعرض الإصدارات التجريبية تلقائيًا:',
+                '> قناة البيتا مغلقة افتراضيًا، والفحص العادي يرى الإصدارات المستقرة فقط.',
+                ''
+              ) -join "`n"
+              $body = $header + "`n" + (Get-Content -LiteralPath $notesPath -Raw -Encoding utf8)
+              Set-Content -Path notes.md -Value $body -Encoding utf8
+            }
+            if (-not (Select-String -LiteralPath notes.md -Pattern $tag -SimpleMatch -Quiet)) {
+              Write-Host "::error::notes.md does not mention $tag; refusing to publish notes that are not for this tag"
+              exit 1
+            }
           }
 
       - name: Set up Python 3.15
