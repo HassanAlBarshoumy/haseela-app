@@ -20,8 +20,8 @@ on:
       pdg:
         description: "بناء PDG (BasicBlock + CFG) — بيضيف عقد على مستوى الجملة"
         type: choice
-        options: ["false", "true"]
-        default: "false"
+        options: ["true", "false"]
+        default: "true"
 
 concurrency:
   group: gitnexus-index
