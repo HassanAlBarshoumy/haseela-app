@@ -33,6 +33,9 @@ jobs:
       GITNEXUS_VERSION: 1.6.12
       GITNEXUS_LBUG_EXTENSION_INSTALL: auto
       GITNEXUS_CONTENT_RETENTION: none
+      # Default cap is 512 KB; the main module (database.py, 695 KB) was being
+      # skipped entirely. 4 MB covers every source file in the tree.
+      GITNEXUS_MAX_FILE_SIZE: 4096
     steps:
       - name: Checkout the private source
         uses: actions/checkout@v4
@@ -78,6 +81,22 @@ jobs:
             exit 1
           fi
           grep -aE 'nodes \| |Repository indexed' /tmp/analyze.log || true
+
+      - name: Coverage report (counts only, no file names)
+        working-directory: src
+        run: |
+          npx --no-install gitnexus cypher "MATCH (n) WHERE n.filePath IS NOT NULL RETURN DISTINCT n.filePath AS p" > /tmp/paths.md 2>/dev/null || true
+          python3 - <<'PY'
+          import re, subprocess, collections
+          txt = open('/tmp/paths.md', encoding='utf-8').read()
+          covered = {c.strip() for c in re.findall(r'\|\s*([^|\n]+?)\s*\|', txt)}
+          covered = {c for c in covered if c not in ('p', '---') and not set(c) <= set('- ')}
+          repo = subprocess.run(['git', 'ls-files'], capture_output=True, text=True).stdout.splitlines()
+          missing = [f for f in repo if f not in covered]
+          ext = collections.Counter(f.rsplit('.', 1)[-1] if '.' in f else 'noext' for f in missing)
+          print(f"files in repo: {len(repo)}, files in graph: {len(set(repo) & covered)}, missing: {len(missing)}")
+          print("missing by extension:", dict(ext.most_common(8)))
+          PY
 
       - name: Pack graph only (no source, no parser caches)
         working-directory: src
