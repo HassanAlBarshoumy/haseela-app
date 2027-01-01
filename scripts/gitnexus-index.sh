@@ -106,6 +106,21 @@ print(f"index commit {m.get('commit','')[:8]} built {m.get('indexed_at')}: "
 PY
 fi
 
+# Semantic search runs an exact scan when the LadybugDB vector extension is
+# absent, and that scan stops at 10,000 chunks. This index has more, so the cap
+# has to be raised where the query runs or `query` silently returns nothing.
+EMB="$(python3 -c "
+import json,os
+p=os.path.join('$REPO_DIR','.gitnexus','meta.json')
+print(json.load(open(p)).get('stats',{}).get('embeddings') or 0)" 2>/dev/null || echo 0)"
+if [ "${EMB:-0}" -gt 10000 ] 2>/dev/null; then
+  LIMIT=$(( EMB + EMB / 2 ))
+  printf 'export GITNEXUS_SEMANTIC_EXACT_SCAN_LIMIT=%s\n' "$LIMIT" > .gitnexus/local-env.sh
+  export GITNEXUS_SEMANTIC_EXACT_SCAN_LIMIT="$LIMIT"
+  say "semantic search: this index has $EMB chunks; the default scan cap is 10000."
+  say "  run 'source .gitnexus/local-env.sh' before queries (sets the cap to $LIMIT)."
+fi
+
 CLI="${GITNEXUS_BIN:-}"
 if [ -z "$CLI" ]; then
   if command -v gitnexus >/dev/null 2>&1; then CLI="gitnexus"
