@@ -83,30 +83,32 @@ jobs:
         working-directory: src
         run: |
           test -d .gitnexus || { echo "no .gitnexus produced"; exit 1; }
-          mkdir -p "${GITHUB_WORKSPACE}/out"
+          mkdir -p "$GITHUB_WORKSPACE/out"
           python3 - <<'PY'
-          import json
+          import json, os
           m = json.load(open('.gitnexus/meta.json'))
           assert m.get('contentRetention') == 'none', 'source text would be packed: %r' % m.get('contentRetention')
           s = m.get('stats', {})
           print('files', s.get('files'), 'nodes', s.get('nodes'), 'edges', s.get('edges'),
                 'flows', s.get('processes'), 'embeddings', s.get('embeddings'))
-          open('${GITHUB_WORKSPACE}/out/stats.json', 'w').write(json.dumps(s))
+          out = os.path.join(os.environ['GITHUB_WORKSPACE'], 'out')
+          os.makedirs(out, exist_ok=True)
+          json.dump(s, open(os.path.join(out, 'stats.json'), 'w'))
           PY
-          tar -czf ${GITHUB_WORKSPACE}/out/gitnexus-index.tar.gz -C .gitnexus lbug meta.json gitnexus.json
+          tar -czf "$GITHUB_WORKSPACE/out/gitnexus-index.tar.gz" -C .gitnexus lbug meta.json gitnexus.json
           sha="$(git rev-parse HEAD)"
-          cat > ${GITHUB_WORKSPACE}/out/gitnexus-index.json <<JSON
           {
-            "commit": "${sha}",
-            "gitnexus_version": "${GITNEXUS_VERSION}",
-            "indexed_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-            "content_retention": "none",
-            "stats": $(cat ${GITHUB_WORKSPACE}/out/stats.json),
-            "asset": "gitnexus-index.tar.gz",
-            "sha256": "$(sha256sum ${GITHUB_WORKSPACE}/out/gitnexus-index.tar.gz | cut -d' ' -f1)"
-          }
-          JSON
-          cat ${GITHUB_WORKSPACE}/out/gitnexus-index.json
+            echo "{"
+            echo "  \"commit\": \"${sha}\","
+            echo "  \"gitnexus_version\": \"${GITNEXUS_VERSION}\","
+            echo "  \"indexed_at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\","
+            echo "  \"content_retention\": \"none\","
+            echo "  \"stats\": $(cat "$GITHUB_WORKSPACE/out/stats.json"),"
+            echo "  \"asset\": \"gitnexus-index.tar.gz\","
+            echo "  \"sha256\": \"$(sha256sum "$GITHUB_WORKSPACE/out/gitnexus-index.tar.gz" | cut -d' ' -f1)\""
+            echo "}"
+          } > "$GITHUB_WORKSPACE/out/gitnexus-index.json"
+          cat "$GITHUB_WORKSPACE/out/gitnexus-index.json"
 
       - name: Guard - the artifact must not contain source
         run: |
