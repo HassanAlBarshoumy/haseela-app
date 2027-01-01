@@ -39,8 +39,12 @@ jobs:
       GITNEXUS_LBUG_EXTENSION_INSTALL: auto
       GITNEXUS_CONTENT_RETENTION: none
       # Default cap is 512 KB; the main module (database.py, 695 KB) was being
-      # skipped entirely. 4 MB covers every source file in the tree.
-      GITNEXUS_MAX_FILE_SIZE: 4096
+      # skipped entirely. 32 MB is the tool's maximum and covers every file.
+      GITNEXUS_MAX_FILE_SIZE: 32768
+      # Without this, wide call sites exceed the callable-value-flow cap and the
+      # CALLS edges are dropped silently (the analyzer logs "candidate set
+      # exceeded the cap; no partial CALLS emitted").
+      GITNEXUS_MAX_CALLABLE_VALUE_TARGETS: 10000
     steps:
       - name: Checkout the private source
         uses: actions/checkout@v4
@@ -82,7 +86,7 @@ jobs:
           # reach the public log. Only the summary lines are echoed.
           PDG_FLAG=""
           if [ "${{ inputs.pdg }}" = "true" ]; then PDG_FLAG="--pdg"; fi
-          if ! npx --no-install gitnexus analyze --embeddings $PDG_FLAG --skip-agents-md --skip-skills . > /tmp/analyze.log 2>&1; then
+          if ! npx --no-install gitnexus analyze --embeddings 0 $PDG_FLAG --skip-agents-md --skip-skills . > /tmp/analyze.log 2>&1; then
             echo "analyze failed (exit $?)"
             grep -aoE 'Error: [^"]{0,200}' /tmp/analyze.log | head -3 || true
             exit 1
