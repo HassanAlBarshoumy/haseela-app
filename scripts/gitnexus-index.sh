@@ -69,11 +69,29 @@ arts=[a for a in json.load(sys.stdin)['artifacts'] if a['name']=='gitnexus-index
 print(arts[0]['archive_download_url'] if arts else '')")"
 [ -n "$ART_URL" ] || { say "run $RUN_ID has no gitnexus-index artifact"; exit 1; }
 
+CLI="${GITNEXUS_BIN:-}"
+if [ -z "$CLI" ]; then
+  if command -v gitnexus >/dev/null 2>&1; then CLI="gitnexus"
+  else CLI="npx --yes gitnexus@$VERSION"; fi
+fi
+
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 say "downloading artifact"
 api -L "$ART_URL" -o "$TMP/art.zip"
 ( cd "$TMP" && unzip -q art.zip )
 [ -f "$TMP/gitnexus-index.tar.gz" ] || { say "artifact has no gitnexus-index.tar.gz"; exit 1; }
+
+HEAD_SHA="$(git rev-parse HEAD)"
+if ! bash "$(dirname "$0")/gitnexus-staleness.sh" "$TMP/gitnexus-index.json" "$HEAD_SHA"; then
+  say "refusing the published index: it was not built on this checkout"
+  say "building locally instead (this takes a few minutes)"
+  rm -rf .gitnexus
+  # shellcheck disable=SC2086
+  $CLI analyze --skip-agents-md --skip-skills --pdg . 2>&1 | grep -vE '"level"' | tail -3 || true
+  [ -d .gitnexus ] || { say "local analysis produced no .gitnexus"; exit 1; }
+  say "done: .gitnexus built locally for $REPO_DIR"
+  exit 0
+fi
 
 rm -rf .gitnexus
 mkdir -p .gitnexus
@@ -109,11 +127,6 @@ fi
 # This index is built with PDG (statement-level blocks). Semantic search is
 # off by design: the embeddings are not generated for these runs.
 #
-CLI="${GITNEXUS_BIN:-}"
-if [ -z "$CLI" ]; then
-  if command -v gitnexus >/dev/null 2>&1; then CLI="gitnexus"
-  else CLI="npx --yes gitnexus@$VERSION"; fi
-fi
 # shellcheck disable=SC2086
 $CLI index . 2>&1 | grep -vE '"level"' || true
 say "done: .gitnexus registered for $REPO_DIR"

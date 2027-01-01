@@ -1,0 +1,74 @@
+name: GitNexus index freshness
+
+# The index for the private app source is built by hand (workflow_dispatch), so
+# it goes stale silently. This daily check compares the commit recorded in the
+# published manifest with the private repository's HEAD, and re-indexes when they
+# differ. A failed re-index fails this job, which is the notification.
+
+on:
+  schedule:
+    - cron: '0 5 * * *'   # daily 05:00 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: gitnexus-index-freshness
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      INDEX_WORKFLOW: gitnexus-index.yml
+    steps:
+      - name: Compare the private HEAD with the published index
+        id: compare
+        env:
+          GH_TOKEN: ${{ secrets.CI_PAT }}
+        run: |
+          set -euo pipefail
+          head="$(gh api repos/HassanAlBarshoumy/haseela/commits/main --jq .sha)"
+          run_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$INDEX_WORKFLOW/runs?status=success&per_page=1" --jq '.workflow_runs[0].id // empty')"
+          if [ -z "$run_id" ]; then
+            echo "no successful index run yet"; echo "stale=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          built="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts" --jq '[.artifacts[]|select(.name=="gitnexus-index")][0].archive_download_url')"
+          gh api "$built" > /tmp/art.zip
+          unzip -q /tmp/art.zip -d /tmp/art
+          idx="$(python3 -c "import json;print(json.load(open('/tmp/art/gitnexus-index.json'))['commit'])")"
+          echo "index commit : ${idx:0:8}"
+          echo "private HEAD : ${head:0:8}"
+          if [ "$idx" = "$head" ]; then
+            echo "stale=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::index is stale (built on ${idx:0:8}, private HEAD ${head:0:8})"
+          fi
+
+      - name: Re-index when stale
+        if: steps.compare.outputs.stale == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.CI_PAT }}
+        run: |
+          set -euo pipefail
+          gh workflow run "$INDEX_WORKFLOW" --repo "$GITHUB_REPOSITORY" --ref main
+          sleep 20
+          id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$INDEX_WORKFLOW/runs?per_page=1" --jq '.workflow_runs[0].id')"
+          echo "started index run $id"
+          deadline=$(( $(date +%s) + 2100 ))
+          while :; do
+            read -r status conclusion <<<"$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq '[.status, .conclusion]|@tsv')"
+            echo "  $status ${conclusion:-}"
+            [ "$status" = "completed" ] && break
+            [ "$(date +%s)" -gt "$deadline" ] && { echo "::error::index run $id did not finish in 35 minutes"; exit 1; }
+            sleep 30
+          done
+          if [ "$conclusion" != "success" ]; then
+            echo "::error::re-index failed (run $id, conclusion $conclusion) — the index is stale"
+            exit 1
+          fi
+          echo "re-index succeeded"
