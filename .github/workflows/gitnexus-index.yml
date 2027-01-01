@@ -95,7 +95,12 @@ jobs:
           os.makedirs(out, exist_ok=True)
           json.dump(s, open(os.path.join(out, 'stats.json'), 'w'))
           PY
-          tar -czf "$GITHUB_WORKSPACE/out/gitnexus-index.tar.gz" -C .gitnexus lbug meta.json gitnexus.json
+          # LadybugDB keeps recent writes in lbug.wal until it checkpoints; the
+          # first artifact shipped only `lbug` and arrived with 8,729 of 33,248
+          # nodes. Pack every lbug* file so the WAL travels with the database.
+          files="$(cd .gitnexus && ls | grep -E '^lbug' | tr '\n' ' ')"
+          echo "packing: $files meta.json gitnexus.json"
+          tar -czf "$GITHUB_WORKSPACE/out/gitnexus-index.tar.gz" -C .gitnexus $files meta.json gitnexus.json
           sha="$(git rev-parse HEAD)"
           {
             echo "{"
@@ -122,6 +127,18 @@ jobs:
             echo "source text found in the graph"; exit 1
           fi
           du -sh out/gitnexus-index.tar.gz
+
+      - name: Verify the packed index actually answers
+        run: |
+          rm -rf verify && mkdir -p verify/.gitnexus
+          tar -xzf out/gitnexus-index.tar.gz -C verify/.gitnexus
+          expected="$(python3 -c "import json;print(json.load(open('out/gitnexus-index.json'))['stats']['nodes'])")"
+          cd verify
+          got="$(npx --no-install gitnexus cypher "MATCH (n) RETURN count(n) AS c" 2>/dev/null | grep -oE '\| [0-9]+ \|' | tr -dc '0-9')"
+          echo "nodes in meta: $expected, nodes readable from the packed db: $got"
+          if [ -z "$got" ] || [ "$got" -lt $((expected * 8 / 10)) ]; then
+            echo "packed index is incomplete"; exit 1
+          fi
 
       - name: Upload index
         uses: actions/upload-artifact@v4
