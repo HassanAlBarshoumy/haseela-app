@@ -42,6 +42,11 @@ jobs:
       # skipped entirely. 4 MB covers every source file in the tree.
       GITNEXUS_MAX_FILE_SIZE: 4096
     steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+        with:
+          path: self
+
       - name: Checkout the private source
         uses: actions/checkout@v4
         with:
@@ -59,7 +64,7 @@ jobs:
         run: npm install --no-save --no-audit --no-fund "gitnexus@${GITNEXUS_VERSION}"
 
       - name: Test the staleness check
-        run: bash scripts/tests/test-gitnexus-staleness.sh
+        run: bash self/scripts/tests/test-gitnexus-staleness.sh
 
       - name: Analyze (graph only, no source text)
         working-directory: src
