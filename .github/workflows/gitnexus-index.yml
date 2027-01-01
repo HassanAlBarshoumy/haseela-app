@@ -1,0 +1,130 @@
+name: GitNexus index
+
+# Builds the GitNexus code graph for the private app source on a free public
+# runner, and publishes only the graph as an artifact.
+#
+# Same pattern as the other private-source workflows here: the private code is
+# checked out at run time with CI_PAT and never committed.
+#
+# Privacy: the index is built with GITNEXUS_CONTENT_RETENTION=none (no source
+# text is stored), the parser caches are not packed, and the analyzer output is
+# filtered before it reaches the log, so no file paths or code lines are printed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "مرجع الكود الخاص (commit SHA أو فرع) — الافتراضي main"
+        required: false
+        default: "main"
+
+concurrency:
+  group: gitnexus-index
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GITNEXUS_VERSION: 1.6.12
+      GITNEXUS_LBUG_EXTENSION_INSTALL: auto
+      GITNEXUS_CONTENT_RETENTION: none
+    steps:
+      - name: Checkout the private source
+        uses: actions/checkout@v4
+        with:
+          repository: HassanAlBarshoumy/haseela
+          token: ${{ secrets.CI_PAT }}
+          ref: ${{ inputs.source_ref }}
+          fetch-depth: 1
+          path: src
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install GitNexus
+        run: npm install --no-save --no-audit --no-fund "gitnexus@${GITNEXUS_VERSION}"
+
+      - name: Analyze (graph only, no source text)
+        working-directory: src
+        run: |
+          set -o pipefail
+          # The private repo carries a .gitnexusrc written for another schema;
+          # 1.6.12 rejects the whole file on an unknown key. Drop only those keys
+          # in the runner copy (the file in the private repo is untouched).
+          if [ -f .gitnexusrc ]; then
+            python3 - <<'PY'
+          import json, re
+          p = '.gitnexusrc'
+          s = open(p, encoding='utf-8').read()
+          for k in ['maxEntryPointCandidates', 'maxProcesses', 'maxProcessBranching', 'maxProcessTraceDepth']:
+              s = re.sub(r'^\s*"%s"\s*:.*?,\s*$' % k, '', s, flags=re.M)
+              s = re.sub(r'^\s*"%s"\s*:.*?$' % k, '', s, flags=re.M)
+          s = re.sub(r',(\s*[}\]])', r'\1', s)
+          json.loads(s)
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
+          fi
+          # Full output goes to a private file: paths and symbol names must not
+          # reach the public log. Only the summary lines are echoed.
+          if ! npx --no-install gitnexus analyze --embeddings --skip-agents-md --skip-skills . > /tmp/analyze.log 2>&1; then
+            echo "analyze failed (exit $?)"
+            grep -aoE 'Error: [^"]{0,200}' /tmp/analyze.log | head -3 || true
+            exit 1
+          fi
+          grep -aE 'nodes \| |Repository indexed' /tmp/analyze.log || true
+
+      - name: Pack graph only (no source, no parser caches)
+        working-directory: src
+        run: |
+          test -d .gitnexus || { echo "no .gitnexus produced"; exit 1; }
+          mkdir -p "${GITHUB_WORKSPACE}/out"
+          python3 - <<'PY'
+          import json
+          m = json.load(open('.gitnexus/meta.json'))
+          assert m.get('contentRetention') == 'none', 'source text would be packed: %r' % m.get('contentRetention')
+          s = m.get('stats', {})
+          print('files', s.get('files'), 'nodes', s.get('nodes'), 'edges', s.get('edges'),
+                'flows', s.get('processes'), 'embeddings', s.get('embeddings'))
+          open('${GITHUB_WORKSPACE}/out/stats.json', 'w').write(json.dumps(s))
+          PY
+          tar -czf ${GITHUB_WORKSPACE}/out/gitnexus-index.tar.gz -C .gitnexus lbug meta.json gitnexus.json
+          sha="$(git rev-parse HEAD)"
+          cat > ${GITHUB_WORKSPACE}/out/gitnexus-index.json <<JSON
+          {
+            "commit": "${sha}",
+            "gitnexus_version": "${GITNEXUS_VERSION}",
+            "indexed_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "content_retention": "none",
+            "stats": $(cat ${GITHUB_WORKSPACE}/out/stats.json),
+            "asset": "gitnexus-index.tar.gz",
+            "sha256": "$(sha256sum ${GITHUB_WORKSPACE}/out/gitnexus-index.tar.gz | cut -d' ' -f1)"
+          }
+          JSON
+          cat ${GITHUB_WORKSPACE}/out/gitnexus-index.json
+
+      - name: Guard - the artifact must not contain source
+        run: |
+          rm -rf unpack && mkdir -p unpack
+          tar -xzf out/gitnexus-index.tar.gz -C unpack
+          if [ -e unpack/parse-cache ] || [ -e unpack/parsedfile-cache ]; then
+            echo "parser caches leaked into the artifact"; exit 1
+          fi
+          probe="$(grep -h -m1 '^def ' src/*.py 2>/dev/null | head -1)"
+          if [ -n "$probe" ] && grep -aqF "$probe" unpack/lbug; then
+            echo "source text found in the graph"; exit 1
+          fi
+          du -sh out/gitnexus-index.tar.gz
+
+      - name: Upload index
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitnexus-index
+          path: out/
+          retention-days: 7
+          if-no-files-found: error
