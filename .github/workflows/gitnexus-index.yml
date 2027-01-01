@@ -17,6 +17,11 @@ on:
         description: "مرجع الكود الخاص (commit SHA أو فرع) — الافتراضي main"
         required: false
         default: "main"
+      pdg:
+        description: "بناء PDG (BasicBlock + CFG) — بيضيف عقد على مستوى الجملة"
+        type: choice
+        options: ["false", "true"]
+        default: "false"
 
 concurrency:
   group: gitnexus-index
@@ -75,7 +80,9 @@ jobs:
           fi
           # Full output goes to a private file: paths and symbol names must not
           # reach the public log. Only the summary lines are echoed.
-          if ! npx --no-install gitnexus analyze --embeddings --skip-agents-md --skip-skills . > /tmp/analyze.log 2>&1; then
+          PDG_FLAG=""
+          if [ "${{ inputs.pdg }}" = "true" ]; then PDG_FLAG="--pdg"; fi
+          if ! npx --no-install gitnexus analyze --embeddings $PDG_FLAG --skip-agents-md --skip-skills . > /tmp/analyze.log 2>&1; then
             echo "analyze failed (exit $?)"
             grep -aoE 'Error: [^"]{0,200}' /tmp/analyze.log | head -3 || true
             exit 1
