@@ -38,6 +38,13 @@ done
 
 say() { printf '%s\n' "$*" >&2; }
 
+CLI="${GITNEXUS_BIN:-}"
+if [ -z "$CLI" ]; then
+  if command -v gitnexus >/dev/null 2>&1; then CLI="gitnexus"
+  else CLI="npx --yes gitnexus@$VERSION"; fi
+fi
+
+
 if [ -z "$REPO_DIR" ]; then
   REPO_DIR="$(git rev-parse --show-toplevel 2>/dev/null || true)"
 fi
@@ -52,7 +59,17 @@ token() {
   fi
 }
 TOK="$(token)"
-[ -n "$TOK" ] || { say "no token: set GH_TOKEN, or pass --token-file"; exit 1; }
+if [ -z "$TOK" ]; then
+  say "no GitHub token (set GH_TOKEN, GITHUB_TOKEN, or run 'gh auth login'):"
+  say "  the published index cannot be downloaded, so this checkout is indexed locally."
+  say "  this takes a few minutes and needs no token."
+  rm -rf .gitnexus
+  # shellcheck disable=SC2086
+  $CLI analyze --skip-agents-md --skip-skills --pdg . 2>&1 | grep -vE '"level"' | tail -3 || true
+  [ -d .gitnexus ] || { say "local analysis produced no .gitnexus"; exit 1; }
+  say "done: .gitnexus built locally for $REPO_DIR"
+  exit 0
+fi
 
 api() { curl -fsSL -H "Authorization: Bearer $TOK" -H "Accept: application/vnd.github+json" "$@"; }
 
@@ -69,11 +86,6 @@ arts=[a for a in json.load(sys.stdin)['artifacts'] if a['name']=='gitnexus-index
 print(arts[0]['archive_download_url'] if arts else '')")"
 [ -n "$ART_URL" ] || { say "run $RUN_ID has no gitnexus-index artifact"; exit 1; }
 
-CLI="${GITNEXUS_BIN:-}"
-if [ -z "$CLI" ]; then
-  if command -v gitnexus >/dev/null 2>&1; then CLI="gitnexus"
-  else CLI="npx --yes gitnexus@$VERSION"; fi
-fi
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 say "downloading artifact"
