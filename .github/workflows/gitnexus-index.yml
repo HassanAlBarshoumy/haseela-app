@@ -68,6 +68,12 @@ jobs:
           # The private repo carries a .gitnexusrc written for another schema;
           # 1.6.12 rejects the whole file on an unknown key. Drop only those keys
           # in the runner copy (the file in the private repo is untouched).
+          # GitNexus auto-filters vendored directories and test fixtures. These
+          # negations put them back so every Python file in the tree is indexed.
+          cat > .gitnexusignore <<'IGN'
+          !third_party/
+          !tests/fixtures/
+          IGN
           if [ -f .gitnexusrc ]; then
             python3 - <<'PY'
           import json, re
